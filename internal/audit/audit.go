@@ -104,9 +104,16 @@ func (w *Writer) Append(rec Record) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	file, err := os.OpenFile(w.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // audit log mode is fixed by the contract.
+	file, err := os.OpenFile(w.Path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // audit log mode is fixed by the contract.
 	if err != nil {
 		return exitcode.Usagef("open audit log %s: %v", w.Path, err)
+	}
+	// A record left half-written by an interrupted append must not swallow this one.
+	if info, statErr := file.Stat(); statErr == nil && info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, readErr := file.ReadAt(last, info.Size()-1); readErr == nil && last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
 	}
 	if _, err := file.Write(append(line, '\n')); err != nil {
 		_ = file.Close()
@@ -118,8 +125,8 @@ func (w *Writer) Append(rec Record) error {
 	return nil
 }
 
-// ReadLast returns the last n records in file order. A truncated final line,
-// left by an interrupted write, is ignored.
+// ReadLast returns the last n records in file order. A line left half-written
+// by an interrupted append is skipped.
 func (w *Writer) ReadLast(n int) ([]Record, error) {
 	data, err := os.ReadFile(w.Path) //nolint:gosec // the audit log path is owned by this writer.
 	if err != nil {
@@ -130,16 +137,14 @@ func (w *Writer) ReadLast(n int) ([]Record, error) {
 	}
 	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	records := make([]Record, 0, len(lines))
-	for i, line := range lines {
+	for _, line := range lines {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
 		var rec Record
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			if i == len(lines)-1 {
-				continue
-			}
-			return nil, exitcode.AWSf("audit log %s: line %d is not valid JSON: %v", w.Path, i+1, err)
+			// A line left half-written by an interrupted append is skipped.
+			continue
 		}
 		records = append(records, rec)
 	}

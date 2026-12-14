@@ -88,7 +88,7 @@ func TestReleaseWorkflowBumpsVersionsWithLabelOverrides(t *testing.T) {
 	containsAll(t, readFile(t, ".github", "workflows", "release.yml"), []string{
 		"scripts/next-release-version.sh",
 		"git tag -a",
-		"git push origin",
+		"git push --quiet origin",
 		"args: release --clean",
 	})
 	containsAll(t, readFile(t, "scripts", "next-release-version.sh"), []string{
@@ -320,11 +320,14 @@ func TestReleaseWorkflowBindsToTheVerifiedCommit(t *testing.T) {
 		"workflow_run.conclusion == 'success'",
 		"workflow_run.event == 'push'",
 		"workflow_run.head_repository.full_name == github.repository",
+		"github.ref == 'refs/heads/main'",
 	})
 	containsAll(t, content, []string{
 		"ref: ${{ github.event.workflow_run.head_sha || github.sha }}",
 		"group: release-${{ github.event.workflow_run.head_sha || github.sha }}",
-		"git rev-parse -q --verify",
+		"for attempt in 1 2 3; do",
+		"git fetch --tags --quiet --force origin",
+		"steps.tag.outputs.skip != 'true'",
 	})
 }
 

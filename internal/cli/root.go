@@ -13,6 +13,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/exitcode"
 )
@@ -105,7 +106,8 @@ func runCommand(ctx context.Context, cmd Command, args []string, stdout, stderr 
 		return exitcode.OK
 	}
 	if err := cmd.Run(ctx, fs, stdout, stderr); err != nil {
-		return reportError(stdout, stderr, wantsJSON || boolFlag(fs, "json"), err)
+		// The parsed flag wins over the raw scan: --json --json=false is text.
+		return reportError(stdout, stderr, boolFlag(fs, "json"), err)
 	}
 	return exitcode.OK
 }
@@ -137,7 +139,7 @@ func normalizeHelp(args []string) []string {
 			out = append(out, args[i:]...)
 			break
 		}
-		if arg == "-h" {
+		if arg == "-h" || arg == "--h" {
 			arg = "--help"
 		}
 		out = append(out, arg)
@@ -146,21 +148,30 @@ func normalizeHelp(args []string) []string {
 }
 
 // jsonRequested reports whether the arguments ask for JSON output. It runs on
-// the raw argument list so a flag error can still emit the JSON error document.
+// the raw argument list so a flag error can still emit the JSON error document,
+// and it reads the last explicit value with Go boolean spellings.
 func jsonRequested(fs *flag.FlagSet, args []string) bool {
 	if fs.Lookup("json") == nil {
 		return false
 	}
+	requested := false
 	for _, arg := range args {
 		if arg == "--" {
 			break
 		}
-		switch arg {
-		case "-json", "--json", "-json=true", "--json=true", "-json=1", "--json=1":
-			return true
+		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name != "json" || !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if !hasValue {
+			requested = true
+			continue
+		}
+		if parsed, parseErr := strconv.ParseBool(value); parseErr == nil {
+			requested = parsed
 		}
 	}
-	return false
+	return requested
 }
 
 // jsonErrorDocument is the JSON document printed under --json when a command

@@ -1,0 +1,268 @@
+package workflows
+
+import (
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var (
+	pinnedSHA    = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	versionLabel = regexp.MustCompile(`^#\s*v\d+\.\d+\.\d+`)
+	geminiPin    = "Stone-IT-Cloud/gemini-code-review-action@21ce99c4b5bbf57487f81ebebaaaaffeb36b05d4"
+	workflows    = []string{"ci.yml", "code-review.yml", "release.yml"}
+)
+
+func workflowFiles(t *testing.T) []string {
+	t.Helper()
+	for _, name := range workflows {
+		if _, err := filepath.Abs(repoPath(".github", "workflows", name)); err != nil {
+			t.Fatalf("resolve %s: %v", name, err)
+		}
+		readFile(t, ".github", "workflows", name)
+	}
+	return workflows
+}
+
+func TestWorkflowAndReleaseConfigsAreValidYAML(t *testing.T) {
+	for _, name := range workflowFiles(t) {
+		doc := loadYAML(t, ".github", "workflows", name)
+		if doc["jobs"] == nil {
+			t.Errorf("%s has no jobs block", name)
+		}
+	}
+	doc := loadYAML(t, ".goreleaser.yaml")
+	if doc["project_name"] != "tofuops" {
+		t.Errorf("goreleaser project_name = %v, want tofuops", doc["project_name"])
+	}
+}
+
+func TestEveryUsesIsPinnedToCommitSHA(t *testing.T) {
+	for _, name := range workflowFiles(t) {
+		content := readFile(t, ".github", "workflows", name)
+		lines := usesLines(t, content)
+		if len(lines) == 0 {
+			t.Errorf("%s has no uses: lines", name)
+		}
+		for _, line := range lines {
+			ref, comment, _ := strings.Cut(line, "|")
+			if strings.HasPrefix(ref, "./") {
+				continue
+			}
+			_, sha, ok := strings.Cut(ref, "@")
+			if !ok || !pinnedSHA.MatchString(sha) {
+				t.Errorf("%s: %q is not pinned to a 40-hex commit SHA", name, ref)
+				continue
+			}
+			if !versionLabel.MatchString(comment) {
+				t.Errorf("%s: %q must name the pinned version in a trailing comment", name, ref)
+			}
+		}
+	}
+}
+
+func TestReleaseWorkflowRunsAfterGreenCIRunOnMain(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "release.yml")
+	trigger := onSection(t, doc)
+	run := childMap(t, trigger, "workflow_run")
+
+	assertSetEqual(t, stringList(t, run, "workflows"), []string{"CI"})
+	assertSetEqual(t, stringList(t, run, "types"), []string{"completed"})
+	assertSetEqual(t, stringList(t, run, "branches"), []string{"main"})
+
+	if _, ok := trigger["workflow_dispatch"]; !ok {
+		t.Error("release workflow must also allow workflow_dispatch")
+	}
+	if perms := childMap(t, doc, "permissions"); childString(t, perms, "contents") != "write" {
+		t.Errorf("release permissions.contents = %q, want write", perms["contents"])
+	}
+	jobs := childMap(t, doc, "jobs")
+	for name := range jobs {
+		text := jobText(t, doc, name)
+		containsAll(t, text, []string{"workflow_run.conclusion == 'success'", "scripts/next-release-version.sh"})
+	}
+}
+
+func TestReleaseWorkflowBumpsVersionsWithLabelOverrides(t *testing.T) {
+	containsAll(t, readFile(t, ".github", "workflows", "release.yml"), []string{
+		"scripts/next-release-version.sh",
+		"git tag -a",
+		"git push origin",
+		"args: release --clean",
+	})
+	containsAll(t, readFile(t, "scripts", "next-release-version.sh"), []string{
+		"git tag --list 'v*' --sort=-v:refname",
+		"v0.0.0",
+		"release:major",
+		"release:minor",
+		"commits/${HEAD_SHA}/pulls",
+		"git tag --points-at HEAD",
+		"already released",
+	})
+}
+
+func TestGoreleaserBuildsSixTargetsWithChecksums(t *testing.T) {
+	doc := loadYAML(t, ".goreleaser.yaml")
+	builds := childList(t, doc, "builds")
+	build, ok := builds[0].(map[string]any)
+	if !ok {
+		t.Fatalf("first build is not a mapping: %v", builds[0])
+	}
+
+	assertSetEqual(t, stringList(t, build, "goos"), []string{"linux", "darwin", "windows"})
+	assertSetEqual(t, stringList(t, build, "goarch"), []string{"amd64", "arm64"})
+	if got := childString(t, build, "main"); got != "./cmd/tofuops" {
+		t.Errorf("builds[0].main = %q, want ./cmd/tofuops", got)
+	}
+	if got := childString(t, build, "binary"); got != "tofuops" {
+		t.Errorf("builds[0].binary = %q, want tofuops", got)
+	}
+	ldflags := strings.Join(stringList(t, build, "ldflags"), " ")
+	containsAll(t, ldflags, []string{
+		"-X github.com/Stone-IT-Cloud/tofuops/internal/cli.version={{.Version}}",
+		"-X github.com/Stone-IT-Cloud/tofuops/internal/cli.commit={{.Commit}}",
+		"-X github.com/Stone-IT-Cloud/tofuops/internal/cli.date={{.Date}}",
+	})
+
+	checksum := childMap(t, doc, "checksum")
+	if checksum["name_template"] != "SHA256SUMS" || checksum["algorithm"] != "sha256" {
+		t.Errorf("checksum = %v, want SHA256SUMS with sha256", checksum)
+	}
+	archives := childList(t, doc, "archives")
+	archive, ok := archives[0].(map[string]any)
+	if !ok {
+		t.Fatalf("first archive is not a mapping: %v", archives[0])
+	}
+	if archive["name_template"] != "tofuops_{{ .Version }}_{{ .Os }}_{{ .Arch }}" {
+		t.Errorf("archive name_template = %v", archive["name_template"])
+	}
+	release := childMap(t, doc, "release")
+	if release["draft"] != false || release["prerelease"] != "auto" {
+		t.Errorf("release = %v, want draft false and prerelease auto", release)
+	}
+}
+
+func TestCIWorkflowGatesPullRequestsWithoutSecrets(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	trigger := onSection(t, doc)
+	pr, ok := trigger["pull_request"].(map[string]any)
+	if !ok {
+		t.Fatalf("pull_request trigger is not a mapping: %v", trigger["pull_request"])
+	}
+	assertSetEqual(t, stringList(t, pr, "branches"), []string{"main"})
+
+	if perms := childMap(t, doc, "permissions"); childString(t, perms, "contents") != "read" {
+		t.Errorf("ci permissions.contents = %q, want read", perms["contents"])
+	}
+	assertSetEqual(t, jobNames(t, doc), []string{
+		"build-matrix", "changelog", "docs", "lint-test", "pre-commit", "sast", "workflow-lint",
+	})
+	content := readFile(t, ".github", "workflows", "ci.yml")
+	containsNone(t, content, []string{"secrets.", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"})
+}
+
+func TestCILintTestJobRunsTheFullGate(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	text := jobText(t, doc, "lint-test")
+
+	containsAll(t, text, []string{
+		"go build ./...",
+		"go vet ./...",
+		"go test -race -coverprofile=coverage.out ./...",
+		"golangci-lint",
+		"v2.16.0",
+		"go-version-file: go.mod",
+		"actions/upload-artifact",
+	})
+}
+
+func TestCIPreCommitJobValidatesConfig(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	text := jobText(t, doc, "pre-commit")
+
+	containsAll(t, text, []string{
+		"pre-commit validate-config",
+		"pre-commit run --all-files --show-diff-on-failure",
+		"pre-commit==",
+	})
+}
+
+func TestCIBuildMatrixCoversSixTargets(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	job := childMap(t, childMap(t, doc, "jobs"), "build-matrix")
+	matrix := childMap(t, childMap(t, job, "strategy"), "matrix")
+
+	assertSetEqual(t, stringList(t, matrix, "goos"), []string{"linux", "darwin", "windows"})
+	assertSetEqual(t, stringList(t, matrix, "goarch"), []string{"amd64", "arm64"})
+	containsAll(t, jobText(t, doc, "build-matrix"), []string{"CGO_ENABLED", "GOOS", "GOARCH", "./cmd/tofuops"})
+}
+
+func TestCIWorkflowLintRunsActionlint(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	text := jobText(t, doc, "workflow-lint")
+
+	containsAll(t, text, []string{"actionlint", ".github/workflows"})
+}
+
+func TestCIDocsJobSkipsWhileDocscheckIsAbsent(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	text := jobText(t, doc, "docs")
+
+	containsAll(t, text, []string{"internal/docscheck", "go test ./internal/docscheck/..."})
+}
+
+func TestCISastJobRunsSemgrep(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	text := jobText(t, doc, "sast")
+
+	containsAll(t, text, []string{
+		"semgrep",
+		".semgrep/rules.yml",
+		"p/golang",
+		"p/secrets",
+		"--error",
+	})
+	rules := loadYAML(t, ".semgrep", "rules.yml")
+	ruleList := childList(t, rules, "rules")
+	ids := make([]string, 0, len(ruleList))
+	for _, raw := range ruleList {
+		rule, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("semgrep rule is not a mapping: %v", raw)
+		}
+		ids = append(ids, childString(t, rule, "id"))
+	}
+	assertSetEqual(t, ids, []string{
+		"tofuops-aws-sdk-only-in-awsapi", "tofuops-no-delete-outside-approval",
+		"tofuops-no-secret-value-in-output", "tofuops-no-stdio-print",
+	})
+}
+
+func TestCodeReviewWorkflowCommentsWithGemini(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "code-review.yml")
+	trigger := onSection(t, doc)
+	pr := childMap(t, trigger, "pull_request")
+	assertSetEqual(t, stringList(t, pr, "types"), []string{"opened", "synchronize", "reopened", "ready_for_review"})
+	assertSetEqual(t, stringList(t, pr, "branches"), []string{"main"})
+
+	perms := childMap(t, doc, "permissions")
+	if childString(t, perms, "contents") != "read" || childString(t, perms, "pull-requests") != "write" {
+		t.Errorf("code review permissions = %v, want contents read and pull-requests write", perms)
+	}
+	if concurrency := childMap(t, doc, "concurrency"); concurrency["group"] != "pr-review-${{ github.event.pull_request.number }}" || concurrency["cancel-in-progress"] != true {
+		t.Errorf("concurrency = %v", concurrency)
+	}
+
+	content := readFile(t, ".github", "workflows", "code-review.yml")
+	containsAll(t, content, []string{
+		geminiPin + " # v1.8.1",
+		"gemini_api_key: ${{ secrets.GEMINI_API_KEY }}",
+		"github_token: ${{ secrets.GITHUB_TOKEN }}",
+		"model: ${{ env.GEMINI_MODEL }}",
+		"GEMINI_MODEL: gemini-3.8-flash",
+		"pull_request_chunk_size: \"100000\"",
+		"fetch-depth: 0",
+		"git diff",
+	})
+}

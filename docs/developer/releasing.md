@@ -15,11 +15,13 @@ Each commit gets its own concurrency group (`release-<head_sha>`), so a pending 
 
 ## The version bump
 
-The script reads the highest stable tag, defaults to `v0.0.0` when the repository has no stable tag yet, and bumps:
+The script reads the highest stable tag, defaults to `v0.0.0` when the repository has no stable tag yet, and derives the bump from the conventional commits since that tag:
 
-- **patch** by default (`v0.3.4` becomes `v0.3.5`),
-- **minor** when the merged pull request carries the label `release:minor` (`v0.3.4` becomes `v0.4.0`),
-- **major** when it carries `release:major` (`v0.3.4` becomes `v1.0.0`); major wins if both labels are present.
+- **major** when any commit carries `type!:` in its subject or a `BREAKING CHANGE:` footer (`v0.3.4` becomes `v1.0.0`),
+- **minor** when any commit is a `feat` (`v0.3.4` becomes `v0.4.0`),
+- **patch** for everything else — `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `revert` (`v0.3.4` becomes `v0.3.5`).
+
+Because the bump is derived from the commit subjects, Conventional Commits are a release contract and not a formatting preference: a feature committed as `chore:` ships as a patch. Two labels on the merged pull request override the derived bump when a human wants to force a version: `release:minor` (`v0.3.4` becomes `v0.4.0`) and `release:major` (`v0.3.4` becomes `v1.0.0`); major wins if both are present.
 
 Only tags of the form `vX.Y.Z` are bump bases: a prerelease such as `v0.2.0-rc.1` never becomes the arithmetic base of a bump.
 

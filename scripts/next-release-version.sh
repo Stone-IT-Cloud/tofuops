@@ -2,16 +2,23 @@
 # Compute the next tofuops release version for a merge to main.
 #
 # Environment:
-#   REPOSITORY, HEAD_SHA  look up the merged pull request labels with gh
+#   GITHUB_REPOSITORY     repository slug, set by GitHub Actions; REPOSITORY is
+#                         still accepted for local runs
+#   HEAD_SHA              commit whose merged pull request labels are read
 #   TOFUOPS_LABELS        newline-separated labels; when set, gh is not called
 #   GITHUB_OUTPUT         file that receives version= and skip=
 #
-# Patch by default, release:minor and release:major override. Only stable tags
-# are bump bases, so a prerelease never becomes the arithmetic base. When HEAD
-# already carries a version tag the script reports skip=true only if that tag
-# already has a published release; a tag without a release is republished, so a
-# failed publish is never mistaken for a finished release.
+# The bump comes from the conventional commits since the last stable tag: a
+# breaking change (type!: or a BREAKING CHANGE footer) bumps major, feat bumps
+# minor, anything else bumps patch. A release:major or release:minor label on
+# the merged pull request overrides that calculation. Only stable tags are bump
+# bases, so a prerelease never becomes the arithmetic base. When HEAD already
+# carries a version tag the script reports skip=true only if that tag already
+# has a published release; a tag without a release is republished, so a failed
+# publish is never mistaken for a finished release.
 set -euo pipefail
+
+repository=${GITHUB_REPOSITORY:-${REPOSITORY:-}}
 
 emit() {
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
@@ -27,7 +34,7 @@ release_exists() {
     [ "${TOFUOPS_RELEASE_EXISTS}" = "true" ]
     return
   fi
-  gh release view "$1" --repo "${REPOSITORY}" >/dev/null 2>&1
+  gh release view "$1" --repo "${repository}" >/dev/null 2>&1
 }
 
 current=$(git tag --points-at HEAD 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)
@@ -43,21 +50,44 @@ if [ -n "${current}" ]; then
   exit 0
 fi
 
+# bump_from_commits reads the conventional commits after base, or the whole
+# history when base is not a tag yet.
+bump_from_commits() {
+  local base=$1 range=HEAD
+  if git rev-parse -q --verify "refs/tags/${base}" >/dev/null 2>&1; then
+    range="${base}..HEAD"
+  fi
+  local subjects bodies
+  subjects=$(git log --format='%s' "${range}" || true)
+  bodies=$(git log --format='%b' "${range}" || true)
+  if printf '%s\n' "${subjects}" | grep -qE '^[a-zA-Z]+(\([^)]*\))?!:' ||
+    printf '%s\n' "${bodies}" | grep -q 'BREAKING CHANGE'; then
+    echo major
+    return
+  fi
+  if printf '%s\n' "${subjects}" | grep -qE '^feat(\([^)]*\))?:'; then
+    echo minor
+    return
+  fi
+  echo patch
+}
+
 # A prerelease suffix is not a bump base: only vX.Y.Z tags take part.
 latest=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
 latest=${latest:-v0.0.0}
 IFS=. read -r major minor micro <<< "${latest#v}"
 
+bump=$(bump_from_commits "${latest}")
+
 labels=${TOFUOPS_LABELS:-}
 if [ -z "${TOFUOPS_LABELS+x}" ]; then
-  labels=$(gh api "repos/${REPOSITORY}/commits/${HEAD_SHA}/pulls" \
+  labels=$(gh api "repos/${repository}/commits/${HEAD_SHA}/pulls" \
     --jq '.[].labels[].name' 2>/dev/null || true)
 fi
 
-bump=patch
-if printf '%s\n' "$labels" | grep -qx 'release:major'; then
+if printf '%s\n' "${labels}" | grep -qx 'release:major'; then
   bump=major
-elif printf '%s\n' "$labels" | grep -qx 'release:minor'; then
+elif printf '%s\n' "${labels}" | grep -qx 'release:minor'; then
   bump=minor
 fi
 

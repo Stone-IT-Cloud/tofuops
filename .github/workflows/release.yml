@@ -43,7 +43,6 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPOSITORY: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: ./scripts/next-release-version.sh
       - name: Create the annotated tag

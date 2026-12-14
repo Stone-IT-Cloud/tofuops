@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,10 @@ func TestAgentsDocumentStatesTheWorkingAgreement(t *testing.T) {
 		"scripts/run-semgrep.sh",
 		"#1",
 		"#14",
+		"Conventional Commits decide the release version",
+		"bumps **major**",
+		"bumps **minor**",
+		"bumps **patch**",
 		"gocyclo",
 		"gocognit",
 		"funlen",
@@ -233,23 +238,26 @@ func TestCommitMsgScriptChecksConventionalCommits(t *testing.T) {
 	}
 }
 
-func TestNextReleaseVersionScriptBumpsFromLabelsAndTags(t *testing.T) {
+func TestNextReleaseVersionScriptBumpsFromConventionalCommits(t *testing.T) {
 	cases := []struct {
-		name   string
-		tags   []string
-		labels string
-		want   string
+		name    string
+		tags    []string
+		commits []string
+		want    string
 	}{
-		{"first release", nil, "", "version=v0.0.1"},
-		{"patch bump", []string{"v0.3.4"}, "enhancement\nbug", "version=v0.3.5"},
-		{"minor bump", []string{"v0.3.4"}, "release:minor", "version=v0.4.0"},
-		{"major bump wins", []string{"v0.3.4"}, "release:minor\nrelease:major", "version=v1.0.0"},
-		{"prerelease is not a bump base", []string{"v0.1.3", "v0.2.0-rc.1"}, "", "version=v0.1.4"},
-		{"only prereleases", []string{"v0.2.0-rc.1"}, "", "version=v0.0.1"},
+		{"first release from a feature", nil, []string{"chore: seed", "feat: next"}, "version=v0.1.0"},
+		{"fix bumps patch", []string{"v0.3.4"}, []string{"fix: next"}, "version=v0.3.5"},
+		{"feat bumps minor", []string{"v0.3.4"}, []string{"feat: next"}, "version=v0.4.0"},
+		{"scoped feat bumps minor", []string{"v0.3.4"}, []string{"feat(cli): next"}, "version=v0.4.0"},
+		{"bang bumps major", []string{"v0.3.4"}, []string{"feat!: next"}, "version=v1.0.0"},
+		{"breaking footer bumps major", []string{"v0.3.4"}, []string{"fix: next\n\nBREAKING CHANGE: config format"}, "version=v1.0.0"},
+		{"docs only bumps patch", []string{"v0.3.4"}, []string{"docs: next"}, "version=v0.3.5"},
+		{"prerelease is not a bump base", []string{"v0.1.3", "v0.2.0-rc.1"}, []string{"feat: next"}, "version=v0.2.0"},
+		{"only prereleases start from v0.0.0", []string{"v0.2.0-rc.1"}, []string{"fix: next"}, "version=v0.0.1"},
 	}
 	for _, tc := range cases {
-		repo := initTempRepo(t, tc.tags...)
-		code, output := runScriptIn(t, repo, map[string]string{"TOFUOPS_LABELS": tc.labels}, "scripts/next-release-version.sh")
+		repo := initTempRepo(t, tc.tags, tc.commits...)
+		code, output := runReleaseVersionScript(t, repo, map[string]string{"TOFUOPS_LABELS": ""})
 		if code != 0 {
 			t.Errorf("%s: exit %d (%s)", tc.name, code, output)
 		}
@@ -259,12 +267,30 @@ func TestNextReleaseVersionScriptBumpsFromLabelsAndTags(t *testing.T) {
 	}
 }
 
+func TestNextReleaseVersionScriptLabelsOverrideTheDerivedBump(t *testing.T) {
+	cases := []struct {
+		labels string
+		want   string
+	}{
+		{"release:minor", "version=v0.4.0"},
+		{"release:major", "version=v1.0.0"},
+	}
+	for _, tc := range cases {
+		repo := initTempRepo(t, []string{"v0.3.4"}, "fix: next")
+		code, output := runReleaseVersionScript(t, repo, map[string]string{"TOFUOPS_LABELS": tc.labels})
+
+		if code != 0 || !strings.Contains(output, tc.want) {
+			t.Errorf("%s: exit %d, output = %q, want %q", tc.labels, code, output, tc.want)
+		}
+	}
+}
+
 func TestNextReleaseVersionScriptSkipsWhenHeadIsAlreadyReleased(t *testing.T) {
-	repo := initTempRepo(t, "v0.3.4")
+	repo := initTempRepo(t, []string{"v0.3.4"}, "fix: next")
 	gitRun(t, repo, "tag", "v0.3.5")
 
 	env := map[string]string{"TOFUOPS_LABELS": "", "TOFUOPS_RELEASE_EXISTS": "true"}
-	code, output := runScriptIn(t, repo, env, "scripts/next-release-version.sh")
+	code, output := runReleaseVersionScript(t, repo, env)
 
 	if code != 0 {
 		t.Fatalf("exit %d, want 0 (%s)", code, output)
@@ -275,11 +301,11 @@ func TestNextReleaseVersionScriptSkipsWhenHeadIsAlreadyReleased(t *testing.T) {
 }
 
 func TestNextReleaseVersionScriptRepublishesATagWithoutARelease(t *testing.T) {
-	repo := initTempRepo(t, "v0.3.4")
+	repo := initTempRepo(t, []string{"v0.3.4"}, "fix: next")
 	gitRun(t, repo, "tag", "v0.3.5")
 
 	env := map[string]string{"TOFUOPS_LABELS": "", "TOFUOPS_RELEASE_EXISTS": "false"}
-	code, output := runScriptIn(t, repo, env, "scripts/next-release-version.sh")
+	code, output := runReleaseVersionScript(t, repo, env)
 
 	if code != 0 {
 		t.Fatalf("exit %d, want 0 (%s)", code, output)
@@ -289,9 +315,10 @@ func TestNextReleaseVersionScriptRepublishesATagWithoutARelease(t *testing.T) {
 	}
 }
 
-// initTempRepo builds a throwaway repository whose tagged commit is one commit
-// behind HEAD, so HEAD itself is never already released.
-func initTempRepo(t *testing.T, tags ...string) string {
+// initTempRepo builds a throwaway repository: the seed commit carries the given
+// tags and every subject becomes one more commit on top. Without subjects the
+// head commit is "feat: next".
+func initTempRepo(t *testing.T, tags []string, subjects ...string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell scripts are exercised on Unix CI runners")
@@ -306,9 +333,14 @@ func initTempRepo(t *testing.T, tags ...string) string {
 	for _, tag := range tags {
 		gitRun(t, dir, "tag", tag)
 	}
-	writeTemp(t, filepath.Join(dir, "README.md"), "next\n")
-	gitRun(t, dir, "add", "README.md")
-	gitRun(t, dir, "commit", "-q", "-m", "feat: next")
+	if len(subjects) == 0 {
+		subjects = []string{"feat: next"}
+	}
+	for i, subject := range subjects {
+		writeTemp(t, filepath.Join(dir, "README.md"), fmt.Sprintf("change %d\n", i))
+		gitRun(t, dir, "add", "README.md")
+		gitRun(t, dir, "commit", "-q", "-m", subject)
+	}
 	return dir
 }
 
@@ -319,10 +351,11 @@ func gitRun(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// runScriptIn runs a repository script with cwd inside dir and extra env vars.
-func runScriptIn(t *testing.T, dir string, env map[string]string, script string, args ...string) (int, string) {
+// runReleaseVersionScript runs scripts/next-release-version.sh inside dir with
+// extra environment variables.
+func runReleaseVersionScript(t *testing.T, dir string, env map[string]string) (int, string) {
 	t.Helper()
-	cmd := exec.Command("bash", append([]string{repoPath(script)}, args...)...) //nolint:gosec // test helper runs a repository script.
+	cmd := exec.Command("bash", repoPath("scripts", "next-release-version.sh")) //nolint:gosec // test helper runs a repository script.
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GITHUB_OUTPUT=")
 	for key, value := range env {
@@ -336,7 +369,7 @@ func runScriptIn(t *testing.T, dir string, env map[string]string, script string,
 	if errors.As(err, &exitErr) {
 		return exitErr.ExitCode(), string(out)
 	}
-	t.Fatalf("run %s: %v (%s)", script, err, out)
+	t.Fatalf("run next-release-version.sh: %v (%s)", err, out)
 	return 1, string(out)
 }
 
@@ -455,7 +488,7 @@ func runScript(t *testing.T, script string, args ...string) (int, string) {
 	if errors.As(err, &exitErr) {
 		return exitErr.ExitCode(), string(out)
 	}
-	t.Fatalf("run %s: %v (%s)", script, err, out)
+	t.Fatalf("run next-release-version.sh: %v (%s)", err, out)
 	return 1, string(out)
 }
 
@@ -484,5 +517,38 @@ func TestCodeownersNamesBothOwners(t *testing.T) {
 
 	if rule := regexp.MustCompile(`(?m)^\*\s+@alecavallo\s+@Stone-IT-Cloud\s*$`); !rule.MatchString(content) {
 		t.Errorf("CODEOWNERS has no default rule naming both owners:\n%s", content)
+	}
+}
+
+func TestNextReleaseVersionScriptResolvesTheRepositoryFromGithubEnv(t *testing.T) {
+	repo := initTempRepo(t, []string{"v0.3.4"}, "fix: next")
+	gitRun(t, repo, "tag", "v0.3.5")
+
+	bin := t.TempDir()
+	ghLog := filepath.Join(bin, "gh.log")
+	writeTemp(t, filepath.Join(bin, "gh"), fmt.Sprintf("#!/usr/bin/env bash\nprintf '%%s\\n' \"$*\" >> %q\nexit 64\n", ghLog))
+	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil { //nolint:gosec // test stub must be executable
+		t.Fatalf("chmod gh stub: %v", err)
+	}
+	cmd := exec.Command("bash", repoPath("scripts", "next-release-version.sh")) //nolint:gosec // test helper runs a repository script.
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(),
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"GITHUB_REPOSITORY=Stone-IT-Cloud/tofuops",
+		"GITHUB_OUTPUT=",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("script failed: %v (%s)", err, out)
+	}
+	if !strings.Contains(string(out), "version=v0.3.5") || !strings.Contains(string(out), "skip=false") {
+		t.Errorf("output = %q, want a republish of v0.3.5", out)
+	}
+	logged, err := os.ReadFile(ghLog) //nolint:gosec // test helper reads its own log file.
+	if err != nil {
+		t.Fatalf("read gh log: %v", err)
+	}
+	if !strings.Contains(string(logged), "--repo Stone-IT-Cloud/tofuops") {
+		t.Errorf("gh was called with %q, want --repo from GITHUB_REPOSITORY", logged)
 	}
 }

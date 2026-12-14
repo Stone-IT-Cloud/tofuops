@@ -1,0 +1,242 @@
+package audit_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Stone-IT-Cloud/tofuops/internal/audit"
+)
+
+func sampleRecord() audit.Record {
+	return audit.Record{
+		TS:       "2026-01-02T15:04:05Z",
+		Tool:     "tofuops/0.1.0",
+		Command:  "setup",
+		Project:  "tofuops",
+		Account:  "123456789012",
+		Region:   "us-east-1",
+		Env:      "dev",
+		Bucket:   "tofuops-tfstate-123456789012",
+		Result:   "ok",
+		ExitCode: 0,
+	}
+}
+
+func newWriter(t *testing.T) *audit.Writer {
+	t.Helper()
+	w, err := audit.NewWriter(filepath.Join(t.TempDir(), "audit.jsonl"))
+	if err != nil {
+		t.Fatalf("NewWriter: %v", err)
+	}
+	return w
+}
+
+func TestAppendWritesOneJSONLinePerCall(t *testing.T) {
+	w := newWriter(t)
+
+	for i := 0; i < 2; i++ {
+		if err := w.Append(sampleRecord()); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+	}
+
+	data, err := os.ReadFile(w.Path) //nolint:gosec // test reads the file it just wrote.
+	if err != nil {
+		t.Fatalf("read audit log: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("audit log has %d lines, want 2", len(lines))
+	}
+	for i, line := range lines {
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(line), &doc); err != nil {
+			t.Fatalf("line %d is not JSON: %v", i+1, err)
+		}
+		if doc["command"] != "setup" {
+			t.Errorf("line %d command = %v, want setup", i+1, doc["command"])
+		}
+	}
+}
+
+func TestRecordCarriesOnlyTheDocumentedFields(t *testing.T) {
+	documented := map[string]bool{
+		"ts": true, "tool": true, "command": true, "project": true, "account": true,
+		"region": true, "caller_arn": true, "env": true, "plan_sha256": true,
+		"state_version_before": true, "state_version_after": true, "bucket": true,
+		"result": true, "exit_code": true, "duration_ms": true,
+	}
+
+	for _, rec := range []audit.Record{sampleRecord(), {TS: "t", Tool: "tofuops/dev", Command: "check", Result: "error", ExitCode: 2}} {
+		encoded, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatalf("marshal record: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(encoded, &doc); err != nil {
+			t.Fatalf("unmarshal record: %v", err)
+		}
+		for key := range doc {
+			if !documented[key] {
+				t.Errorf("record carries undocumented field %q", key)
+			}
+		}
+	}
+}
+
+func TestMinimalRecordKeepsTheRequiredFields(t *testing.T) {
+	encoded, err := json.Marshal(audit.Record{TS: "t", Tool: "tofuops/dev", Command: "check", Result: "error", ExitCode: 2})
+	if err != nil {
+		t.Fatalf("marshal record: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(encoded, &doc); err != nil {
+		t.Fatalf("unmarshal record: %v", err)
+	}
+	for _, key := range []string{"ts", "tool", "command", "result", "exit_code"} {
+		if _, ok := doc[key]; !ok {
+			t.Errorf("record is missing required field %q", key)
+		}
+	}
+	if _, ok := doc["bucket"]; ok {
+		t.Error("record emitted an empty bucket field; omitempty is missing")
+	}
+}
+
+func TestConcurrentAppendsProduceValidLines(t *testing.T) {
+	w := newWriter(t)
+	const writers = 8
+
+	var wg sync.WaitGroup
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := w.Append(sampleRecord()); err != nil {
+				t.Errorf("Append: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	records, err := w.ReadLast(writers + 5)
+	if err != nil {
+		t.Fatalf("ReadLast: %v", err)
+	}
+	if len(records) != writers {
+		t.Errorf("audit log has %d records, want %d", len(records), writers)
+	}
+}
+
+func TestReadLastReturnsTheLastNAndIgnoresATruncatedTail(t *testing.T) {
+	w := newWriter(t)
+	for i := 0; i < 3; i++ {
+		rec := sampleRecord()
+		rec.Command = string(rune('a' + i))
+		if err := w.Append(rec); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+	}
+	file, err := os.OpenFile(w.Path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("open audit log: %v", err)
+	}
+	if _, writeErr := file.WriteString(`{"ts":"trunc`); writeErr != nil {
+		t.Fatalf("write truncated line: %v", writeErr)
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatalf("close audit log: %v", closeErr)
+	}
+
+	records, err := w.ReadLast(2)
+
+	if err != nil {
+		t.Fatalf("ReadLast: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("ReadLast returned %d records, want 2", len(records))
+	}
+	if records[0].Command != "b" || records[1].Command != "c" {
+		t.Errorf("ReadLast commands = %q, %q; want b, c", records[0].Command, records[1].Command)
+	}
+}
+
+func TestReadLastOnAMissingLogReturnsNoRecords(t *testing.T) {
+	w := newWriter(t)
+
+	records, err := w.ReadLast(5)
+
+	if err != nil {
+		t.Fatalf("ReadLast: %v", err)
+	}
+	if len(records) != 0 {
+		t.Errorf("ReadLast returned %d records, want 0", len(records))
+	}
+}
+
+func TestProbeCreatesTheDirectoryAndFailsOnAnUnwritablePath(t *testing.T) {
+	w := newWriter(t)
+
+	if err := w.Probe(); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	info, err := os.Stat(filepath.Dir(w.Path))
+	if err != nil || !info.IsDir() {
+		t.Fatalf("Probe did not create the parent directory: %v", err)
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions behave differently on Windows")
+	}
+	blocked := filepath.Join(t.TempDir(), "audit.jsonl")
+	if writeErr := os.WriteFile(blocked, []byte("not a directory\n"), 0o600); writeErr != nil {
+		t.Fatalf("write blocker: %v", writeErr)
+	}
+	notADir, newErr := audit.NewWriter(filepath.Join(blocked, "audit.jsonl"))
+	if newErr != nil {
+		t.Fatalf("NewWriter: %v", newErr)
+	}
+
+	probeErr := notADir.Probe()
+
+	if probeErr == nil || !strings.Contains(probeErr.Error(), blocked) {
+		t.Fatalf("Probe error = %v, want it to name %s", probeErr, blocked)
+	}
+}
+
+func TestResolvePathPrecedence(t *testing.T) {
+	t.Setenv(audit.EnvAuditLog, "/tmp/explicit.jsonl")
+	if got := audit.ResolvePath(); got != "/tmp/explicit.jsonl" {
+		t.Errorf("ResolvePath with %s = %q", audit.EnvAuditLog, got)
+	}
+
+	t.Setenv(audit.EnvAuditLog, "")
+	t.Setenv("XDG_STATE_HOME", "/tmp/xdg-state")
+	if got := audit.ResolvePath(); got != filepath.Join("/tmp/xdg-state", "tofuops", "audit.jsonl") {
+		t.Errorf("ResolvePath with XDG_STATE_HOME = %q", got)
+	}
+
+	t.Setenv("XDG_STATE_HOME", "")
+	got := audit.ResolvePath()
+	if !strings.HasSuffix(got, filepath.Join("tofuops", "audit.jsonl")) {
+		t.Errorf("ResolvePath fallback = %q, want it to end in tofuops/audit.jsonl", got)
+	}
+}
+
+func TestNewWriterDefaultsToResolvedPath(t *testing.T) {
+	t.Setenv(audit.EnvAuditLog, filepath.Join(t.TempDir(), "resolved.jsonl"))
+
+	w, err := audit.NewWriter("")
+
+	if err != nil {
+		t.Fatalf("NewWriter: %v", err)
+	}
+	if w.Path != os.Getenv(audit.EnvAuditLog) {
+		t.Errorf("Path = %q, want the resolved %q", w.Path, os.Getenv(audit.EnvAuditLog))
+	}
+}

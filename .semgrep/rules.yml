@@ -1,0 +1,61 @@
+rules:
+  - id: tofuops-no-stdio-print
+    languages: [go]
+    severity: ERROR
+    message: >-
+      Write to the injected io.Writer instead of the process stdio. stdout is
+      reserved for the single JSON document printed under --json (AGENTS.md).
+    paths:
+      exclude:
+        - cmd/**
+        - internal/cli/**
+    pattern-either:
+      - pattern: fmt.Print(...)
+      - pattern: fmt.Println(...)
+      - pattern: fmt.Printf(...)
+
+  - id: tofuops-aws-sdk-only-in-awsapi
+    languages: [go]
+    severity: ERROR
+    message: >-
+      Only internal/awsapi/** may import AWS SDK service clients. Other packages
+      depend on the consumer-defined ports in internal/awsapi (AGENTS.md).
+    paths:
+      exclude:
+        - internal/awsapi/**
+    pattern-regex: '"github\.com/aws/aws-sdk-go-v2/service(/[^"]*)?"'
+
+  - id: tofuops-no-delete-outside-approval
+    languages: [go]
+    severity: ERROR
+    message: >-
+      Delete calls belong behind internal/state/approval.go: setup contains no
+      delete call at all and destructive paths need a typed confirmation plus a
+      backup (AGENTS.md safety invariants).
+    paths:
+      include:
+        - internal/**
+      exclude:
+        - internal/state/approval.go
+        - "**/*_test.go"
+        - "**/fakes/**"
+    patterns:
+      - pattern: $OBJ.$METHOD(...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^Delete[A-Za-z0-9_]*$
+
+  - id: tofuops-no-secret-value-in-output
+    languages: [go]
+    severity: ERROR
+    message: >-
+      A secret value must never be printed, logged or wrapped in an error
+      message. Only key names, store kind, environment and action may appear.
+    patterns:
+      - pattern-either:
+          - pattern: fmt.Errorf($FMT, ..., $SECRET, ...)
+          - pattern: fmt.Printf($FMT, ..., $SECRET, ...)
+          - pattern: log.Printf($FMT, ..., $SECRET, ...)
+      - metavariable-regex:
+          metavariable: $SECRET
+          regex: (?i)^.*(secret|password|passwd|token|apikey|api_key|credential).*$

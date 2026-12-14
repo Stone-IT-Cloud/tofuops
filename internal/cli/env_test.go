@@ -149,6 +149,10 @@ func TestEnvScaffoldRefusesAnExistingFileWithoutForce(t *testing.T) {
 	if string(content) != "stack = \"handwritten\"\n" {
 		t.Error("the existing file was modified without --force")
 	}
+	auditContent, auditErr := os.ReadFile(os.Getenv(audit.EnvAuditLog)) //nolint:gosec // test reads its own audit log.
+	if auditErr == nil && strings.TrimSpace(string(auditContent)) != "" {
+		t.Errorf("a refused scaffold still wrote an audit record: %q", auditContent)
+	}
 }
 
 func TestEnvScaffoldForceWritesABackup(t *testing.T) {

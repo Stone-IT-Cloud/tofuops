@@ -80,7 +80,8 @@ func runEnvScaffold(_ context.Context, fs *flag.FlagSet, stdout, _ io.Writer) er
 	if err != nil {
 		return err
 	}
-	if err := appendScaffoldAudit(env); err != nil {
+	writer, err := scaffoldAuditWriter()
+	if err != nil {
 		return err
 	}
 
@@ -91,6 +92,10 @@ func runEnvScaffold(_ context.Context, fs *flag.FlagSet, stdout, _ io.Writer) er
 		if err := writeScaffold(target, plan.content, boolFlag(fs, "force")); err != nil {
 			return err
 		}
+	}
+	// The audit record is appended only once the operation succeeded.
+	if err := writer.Append(scaffoldAuditRecord(env)); err != nil {
+		return err
 	}
 	relPath := filepath.ToSlash(filepath.Join(tfDir, tfvarsDir, env+tfvarsFileSuffix))
 	return reportScaffold(stdout, fs, env, relPath, written, plan)
@@ -122,22 +127,28 @@ func scaffoldDirs(configPath, env string) (string, string, error) {
 	return cfg.Repo.TFDir, cfg.Repo.TFVarsDir, nil
 }
 
-func appendScaffoldAudit(env string) error {
+// scaffoldAuditWriter resolves and probes the audit log before any file is
+// written, so an unwritable log stops the command before it mutates anything.
+func scaffoldAuditWriter() (*audit.Writer, error) {
 	writer, err := audit.NewWriter("")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := writer.Probe(); err != nil {
-		return err
+		return nil, err
 	}
-	return writer.Append(audit.Record{
+	return writer, nil
+}
+
+func scaffoldAuditRecord(env string) audit.Record {
+	return audit.Record{
 		TS:       time.Now().UTC().Format(time.RFC3339),
 		Tool:     "tofuops/" + version,
 		Command:  "env scaffold",
 		Env:      env,
 		Result:   "ok",
 		ExitCode: exitcode.OK,
-	})
+	}
 }
 
 func reportScaffold(stdout io.Writer, fs *flag.FlagSet, env, relPath string, written bool, plan scaffoldPlan) error {

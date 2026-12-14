@@ -3,6 +3,7 @@ package workflows
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -256,6 +257,17 @@ func TestCISastJobRunsSemgrep(t *testing.T) {
 		"tofuops-aws-sdk-only-in-awsapi", "tofuops-no-delete-outside-approval",
 		"tofuops-no-secret-value-in-output", "tofuops-no-stdio-print",
 	})
+	for _, raw := range ruleList {
+		rule, ok := raw.(map[string]any)
+		if !ok || childString(t, rule, "id") != "tofuops-no-delete-outside-approval" {
+			continue
+		}
+		paths := childMap(t, rule, "paths")
+		excluded := stringList(t, paths, "exclude")
+		if !slices.Contains(excluded, "internal/awsapi/**") {
+			t.Errorf("tofuops-no-delete-outside-approval excludes %v, want internal/awsapi/** so the port adapters are allowed to implement Delete*", excluded)
+		}
+	}
 }
 
 func TestCodeReviewWorkflowCommentsWithGemini(t *testing.T) {

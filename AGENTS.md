@@ -37,6 +37,17 @@ Rules:
 
 `cmd/`, `internal/{cli,config,audit,hclrepo,awsapi,secrets,backend,state,guard,runner,check,importer,precommit,scaffold,exitcode}`, `docs/user/`, `docs/developer/`, `docs/adr/`, `scripts/`, `testdata/`.
 
+## Conventional Commits decide the release version
+
+Conventional Commits are mandatory, not a style preference: the CD pipeline (`scripts/next-release-version.sh`) reads the commits since the last stable tag and computes the next semver from them.
+
+- A breaking change — `type!:` in the subject or a `BREAKING CHANGE:` footer — bumps **major**.
+- `feat` bumps **minor**.
+- Every other type (`fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`) bumps **patch**.
+- A `release:major` or `release:minor` label on the merged pull request overrides the derived bump.
+
+Write the subject for the change itself: a feature that lands as `chore:` ships as a patch release.
+
 ## Quality gates, TDD and how to run them
 
 ```bash
@@ -53,11 +64,26 @@ make lint
 
 - Thresholds owned by `.golangci.yml`: `gocyclo` 12, `gocognit` 20, `funlen` 70 lines / 45 statements, `dupl` 150 tokens, `goconst` 3. Never raise a threshold to make a change pass — refactor the function.
 - Import boundary (`depguard`): only `internal/awsapi/**` may import `github.com/aws/aws-sdk-go-v2/service/*`.
-- Conventional commits: the `commit-msg` hook validates `^(feat|fix|docs|refactor|test|perf|build|ci|chore|revert)(\(.+\))?: .+`.
+- Conventional commits: every commit subject follows `^(feat|fix|docs|refactor|test|perf|build|ci|chore|revert)(\(.+\))?: .+`; the `commit-msg` hook enforces it and the release pipeline derives the version from it.
 - TDD: write the failing test first (RED), then the minimal code (GREEN), then refactor with the suite green. The commit carries its test.
 - Supply chain: every `uses:` in `.github/workflows` is pinned to a 40-hex commit SHA with the version in a trailing comment; `.github/workflows/codeql.yml` analyses Go on every pull request and push to `main`; `.github/CODEOWNERS` names `@alecavallo` and `@Stone-IT-Cloud`.
 - SAST: `scripts/run-semgrep.sh` runs the project rules in `.semgrep/rules.yml` on every commit (pre-commit hook) and CI adds the `p/golang` and `p/secrets` packs; `make sast` runs the full set locally.
 - Never `git commit --no-verify`; never bypass a hook or a CI gate.
+
+## PR review suggestions
+
+Triage every bot and human suggestion on every pull request the same way:
+
+1. Read every inline comment and the review body.
+2. Decide per suggestion: implement it, or reject it with a technical reason.
+3. Implement the accepted ones with tests first and a conventional commit.
+4. Reply on each thread in English, citing the commit that implemented it or the reason for rejecting it.
+5. Resolve every thread with the GraphQL `resolveReviewThread` mutation.
+6. Post one concise English summary comment with the implemented and not-implemented items and their reasons.
+
+Never resolve a thread without answering it, and never leave a suggestion unanswered: the triage is mandatory, and a suggestion worth taking is implemented in the same pull request when it is in scope.
+
+Every change reaches `main` through a branch and a pull request, never a direct push, and the pull request description states the files changed and the commands run.
 
 ## Definition of done
 

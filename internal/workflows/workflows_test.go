@@ -10,7 +10,7 @@ import (
 var (
 	pinnedSHA    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	versionLabel = regexp.MustCompile(`^#\s*v\d+\.\d+\.\d+`)
-	geminiPin    = "Stone-IT-Cloud/gemini-code-review-action@21ce99c4b5bbf57487f81ebebaaaaffeb36b05d4"
+	geminiPin    = "Stone-IT-Cloud/gemini-code-review-action@367db566763cdbd187af5f81443c524b85740ac2"
 	workflows    = []string{"ci.yml", "code-review.yml", "codeql.yml", "release.yml"}
 )
 
@@ -275,7 +275,7 @@ func TestCodeReviewWorkflowCommentsWithGemini(t *testing.T) {
 
 	content := readFile(t, ".github", "workflows", "code-review.yml")
 	containsAll(t, content, []string{
-		geminiPin + " # v1.8.1",
+		geminiPin + " # v1.8.2",
 		"gemini_api_key: ${{ secrets.GEMINI_API_KEY }}",
 		"github_token: ${{ secrets.GITHUB_TOKEN }}",
 		"model: ${{ env.GEMINI_MODEL }}",

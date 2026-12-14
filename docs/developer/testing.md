@@ -60,7 +60,9 @@ Caching keeps a run short: `setup-go` restores the module and build caches for `
 `.github/workflows/code-review.yml` comments a Gemini review on every pull request of this repository. The action is pinned by commit SHA with the tag in a trailing comment:
 
 ```yaml
-uses: Stone-IT-Cloud/gemini-code-review-action@21ce99c4b5bbf57487f81ebebaaaaffeb36b05d4 # v1.8.1
+uses: Stone-IT-Cloud/gemini-code-review-action@367db566763cdbd187af5f81443c524b85740ac2 # v1.8.2
 ```
+
+Version v1.8.2 fixes the unparseable reviews seen before it: the action now ignores the model's thinking parts, floors the output budget at 32768 tokens and retries a model that answers without a readable verdict.
 
 The SHA pin is deliberate: a tag can be moved, a commit cannot, so the review that runs on a pull request is exactly the code that was reviewed when the pin was written. Bump the pin and its `# vX.Y.Z` comment together, and update the repository secret `GEMINI_API_KEY` when the action needs it. Fork pull requests receive no repository secrets, so the job is skipped there. The model comes from `GEMINI_MODEL` (`gemini-3.8-flash`). The diff is built from the base and head commits of the event (`git diff "$BASE_SHA...$HEAD_SHA"`), so a push that lands while the job runs cannot change what the reviewer reads.

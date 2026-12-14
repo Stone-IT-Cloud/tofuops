@@ -49,6 +49,7 @@ jobs:
         id: tag
         if: steps.version.outputs.skip != 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           git config user.name "github-actions[bot]"
@@ -63,6 +64,13 @@ jobs:
               exit 0
             fi
             next=$(sed -n 's/^version=//p' <<<"$output")
+            # A tag already pointing at this commit is reused, so a rerun
+            # publishes the artifacts of a release whose tag was pushed.
+            if existing=$(git rev-parse -q --verify "refs/tags/$next^{commit}") && [ "$existing" = "$HEAD_SHA" ]; then
+              echo "reusing tag $next for $HEAD_SHA"
+              echo "version=$next" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             if git tag -a "$next" -m "Release $next" "$HEAD_SHA" 2>/dev/null && git push --quiet origin "$next"; then
               echo "version=$next" >> "$GITHUB_OUTPUT"
               exit 0

@@ -37,7 +37,7 @@ jobs:
           git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
           git diff "$BASE_SHA...$HEAD_SHA" > "$PR_DIFF_PATH"
           wc -l "$PR_DIFF_PATH"
-      - uses: Stone-IT-Cloud/gemini-code-review-action@21ce99c4b5bbf57487f81ebebaaaaffeb36b05d4 # v1.8.1
+      - uses: Stone-IT-Cloud/gemini-code-review-action@367db566763cdbd187af5f81443c524b85740ac2 # v1.8.2
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}

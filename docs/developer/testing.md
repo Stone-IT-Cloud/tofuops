@@ -48,6 +48,28 @@ Caching keeps a run short: `setup-go` restores the module and build caches for `
 
 `.github/workflows/codeql.yml` adds the CodeQL analysis on its own workflow, because code scanning needs the `security-events: write` permission that the pull request pipeline does not grant.
 
+## AWS fakes and the call recorder
+
+No test talks to real AWS. `internal/awsapi/fakes` implements every port in memory and records what was asked of it, so a test can assert both behaviour and the safety invariants (for example that `setup` issues no delete call).
+
+```go
+bucket := &fakes.FakeBucket{}
+bucket.SeedBucket("tofuops-tfstate-123456789012", "us-east-1")
+bucket.SeedVersioning("tofuops-tfstate-123456789012", awsapi.VersioningEnabled)
+
+if err := bucket.PutBucketPolicy(ctx, "tofuops-tfstate-123456789012", document); err != nil {
+    t.Fatal(err)
+}
+if !slices.Contains(bucket.MutatingCalls(), "PutBucketPolicy tofuops-tfstate-123456789012") {
+    t.Error("the policy write was not recorded")
+}
+```
+
+- Every port method records exactly one entry formatted as `"<Method> <compact target>"`. `Calls` keeps the full history; `MutatingCalls()` keeps the methods whose name starts with `Put`, `Create`, `Delete`, `Attach`, `Enable`, `Update`, `Tag` or `Schedule`, and `ReadCalls()` keeps the rest. `Reset()` clears the recorder and the injected errors.
+- Seeding helpers (`SeedBucket`, `SeedVersioning`, `SeedPolicy`, `SeedObject`, `SeedRole`, `SeedKey`, `SeedAlias`, `SeedParameter`, `SeedSecret`, `SeedTable`, `SeedIdentity`, …) pre-populate state so a test starts from a realistic account without scripting the setup calls.
+- `SetError(method, err)` makes one method fail with the error you choose (`nil` clears it); the injected error passes through the translation contract, so `errors.Is(err, awsapi.ErrAccessDenied)` works the same way it does with the real adapters.
+- Defaults mimic AWS closely enough for tests: an unset bucket policy or missing object returns `ErrNotFound`, creating an existing bucket returns `ErrAlreadyExists`, deleting a non-empty bucket returns `ErrConflict`, and versioning starts as the empty status.
+
 ## Tests and fakes
 
 - Tests never talk to real AWS. The in-memory fakes in `internal/awsapi/fakes` (issue #4 of the v0.1 epic) record every call in `Calls []string`, so a test can assert that `setup`, `check`, `import`, `secrets list`, `state list` and `lock status` issue no mutating AWS call.

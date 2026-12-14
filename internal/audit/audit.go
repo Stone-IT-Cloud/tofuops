@@ -20,23 +20,29 @@ import (
 const EnvAuditLog = "TOFUOPS_AUDIT_LOG"
 
 // Record is one line of the audit log. Every field except ts, tool, command,
-// result and exit_code is omitted when empty.
+// result and exit_code is omitted when empty. Store, Entry, Keys and Actions
+// describe a secret operation by name only: the schema has no field that can
+// carry a payload value.
 type Record struct {
-	TS                 string `json:"ts"`
-	Tool               string `json:"tool"`
-	Command            string `json:"command"`
-	Project            string `json:"project,omitempty"`
-	Account            string `json:"account,omitempty"`
-	Region             string `json:"region,omitempty"`
-	CallerARN          string `json:"caller_arn,omitempty"`
-	Env                string `json:"env,omitempty"`
-	PlanSHA256         string `json:"plan_sha256,omitempty"`
-	StateVersionBefore string `json:"state_version_before,omitempty"`
-	StateVersionAfter  string `json:"state_version_after,omitempty"`
-	Bucket             string `json:"bucket,omitempty"`
-	Result             string `json:"result"`
-	ExitCode           int    `json:"exit_code"`
-	DurationMS         int64  `json:"duration_ms,omitempty"`
+	TS                 string   `json:"ts"`
+	Tool               string   `json:"tool"`
+	Command            string   `json:"command"`
+	Project            string   `json:"project,omitempty"`
+	Account            string   `json:"account,omitempty"`
+	Region             string   `json:"region,omitempty"`
+	CallerARN          string   `json:"caller_arn,omitempty"`
+	Env                string   `json:"env,omitempty"`
+	PlanSHA256         string   `json:"plan_sha256,omitempty"`
+	StateVersionBefore string   `json:"state_version_before,omitempty"`
+	StateVersionAfter  string   `json:"state_version_after,omitempty"`
+	Bucket             string   `json:"bucket,omitempty"`
+	Store              string   `json:"store,omitempty"`
+	Entry              string   `json:"entry,omitempty"`
+	Keys               []string `json:"keys,omitempty"`
+	Actions            []string `json:"actions,omitempty"`
+	Result             string   `json:"result"`
+	ExitCode           int      `json:"exit_code"`
+	DurationMS         int64    `json:"duration_ms,omitempty"`
 }
 
 // ResolvePath returns the audit log path: $TOFUOPS_AUDIT_LOG when set, else

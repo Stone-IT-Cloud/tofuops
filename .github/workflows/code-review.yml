@@ -30,11 +30,12 @@ jobs:
           fetch-depth: 0
       - name: Build the pull request diff
         env:
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
+          # The diff covers exactly the commits of this event, never a newer tip.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git fetch --no-tags origin "$BASE_REF" "$HEAD_REF"
-          git diff "origin/$BASE_REF...origin/$HEAD_REF" > "$PR_DIFF_PATH"
+          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
+          git diff "$BASE_SHA...$HEAD_SHA" > "$PR_DIFF_PATH"
           wc -l "$PR_DIFF_PATH"
       - uses: Stone-IT-Cloud/gemini-code-review-action@21ce99c4b5bbf57487f81ebebaaaaffeb36b05d4 # v1.8.1
         with:

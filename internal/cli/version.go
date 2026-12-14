@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/exitcode"
@@ -58,6 +59,8 @@ func runVersion(_ context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error 
 		}
 		return nil
 	}
-	writef(stdout, "%s %s (commit %s, built %s) — %s License\n", programName, version, commit, date, licenseName)
+	if _, err := fmt.Fprintf(stdout, "%s %s (commit %s, built %s) — %s License\n", programName, version, commit, date, licenseName); err != nil {
+		return exitcode.AWSf("write version output: %v", err)
+	}
 	return nil
 }

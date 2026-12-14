@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -168,5 +169,41 @@ func TestRegistryMapsCodedErrors(t *testing.T) {
 		if errOut.String() != tc.wantOut {
 			t.Errorf("%s: stderr = %q, want %q", tc.name, errOut.String(), tc.wantOut)
 		}
+	}
+}
+
+func TestVersionJSONUsageErrorStillEmitsOneDocument(t *testing.T) {
+	code, stdout, stderr := runCLI(t, "version", "--json", "extra")
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit code = %d, want %d", code, exitcode.Usage)
+	}
+	if stderr == "" {
+		t.Error("stderr is empty, want the human-readable failure")
+	}
+	want := `{"schema_version":1,"error":"version takes no arguments, got \"extra\""}` + "\n"
+	if stdout != want {
+		t.Fatalf("stdout = %q, want %q", stdout, want)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v", err)
+	}
+	if doc["schema_version"] != float64(1) {
+		t.Errorf("schema_version = %v, want 1", doc["schema_version"])
+	}
+}
+
+func TestHelpDoesNotSwallowAnUnknownFlag(t *testing.T) {
+	code, stdout, stderr := runCLI(t, "version", "--help", "--nope")
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit code = %d, want %d", code, exitcode.Usage)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if !strings.Contains(stderr, "nope") {
+		t.Errorf("stderr = %q, want it to name the bad flag", stderr)
 	}
 }

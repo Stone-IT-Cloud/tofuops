@@ -13,6 +13,7 @@ This guide shows how to run the local gates that every commit and every pull req
 | Tests | `go test -race ./...` | Development is TDD: the failing test comes first, the commit carries it. |
 | SAST | `TOFUOPS_SEMGREP_PACKS=1 ./scripts/run-semgrep.sh` | Project rules in `.semgrep/rules.yml` plus the `p/golang` and `p/secrets` packs. |
 | Workflows | `actionlint .github/workflows/*.yml` | Actionlint v1.7.12. |
+| Code scanning | `.github/workflows/codeql.yml` | CodeQL (v4.39.7) analyses Go on every pull request and push to `main`, plus a weekly schedule, and reports to GitHub code scanning. |
 | Shortcuts | `make build`, `make test`, `make vet`, `make lint`, `make fmt-check`, `make sast`, `make check` | |
 
 ## pre-commit
@@ -47,4 +48,4 @@ Never bypass a hook with `git commit --no-verify`. Two hooks degrade gracefully 
 uses: Stone-IT-Cloud/gemini-code-review-action@21ce99c4b5bbf57487f81ebebaaaaffeb36b05d4 # v1.8.1
 ```
 
-The SHA pin is deliberate: a tag can be moved, a commit cannot, so the review that runs on a pull request is exactly the code that was reviewed when the pin was written. Bump the pin and its `# vX.Y.Z` comment together, and update the repository secret `GEMINI_API_KEY` when the action needs it. Fork pull requests receive no repository secrets, so the job is skipped there. The model comes from `GEMINI_MODEL` (`gemini-3.8-flash`).
+The SHA pin is deliberate: a tag can be moved, a commit cannot, so the review that runs on a pull request is exactly the code that was reviewed when the pin was written. Bump the pin and its `# vX.Y.Z` comment together, and update the repository secret `GEMINI_API_KEY` when the action needs it. Fork pull requests receive no repository secrets, so the job is skipped there. The model comes from `GEMINI_MODEL` (`gemini-3.8-flash`). The diff is built from the base and head commits of the event (`git diff "$BASE_SHA...$HEAD_SHA"`), so a push that lands while the job runs cannot change what the reviewer reads.

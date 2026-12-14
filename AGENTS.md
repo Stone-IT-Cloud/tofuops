@@ -55,6 +55,7 @@ make lint
 - Import boundary (`depguard`): only `internal/awsapi/**` may import `github.com/aws/aws-sdk-go-v2/service/*`.
 - Conventional commits: the `commit-msg` hook validates `^(feat|fix|docs|refactor|test|perf|build|ci|chore|revert)(\(.+\))?: .+`.
 - TDD: write the failing test first (RED), then the minimal code (GREEN), then refactor with the suite green. The commit carries its test.
+- Supply chain: every `uses:` in `.github/workflows` is pinned to a 40-hex commit SHA with the version in a trailing comment; `.github/workflows/codeql.yml` analyses Go on every pull request and push to `main`; `.github/CODEOWNERS` names `@alecavallo` and `@Stone-IT-Cloud`.
 - SAST: `scripts/run-semgrep.sh` runs the project rules in `.semgrep/rules.yml` on every commit (pre-commit hook) and CI adds the `p/golang` and `p/secrets` packs; `make sast` runs the full set locally.
 - Never `git commit --no-verify`; never bypass a hook or a CI gate.
 

@@ -335,7 +335,7 @@ func roleFromSDK(role *iamtypes.Role) Role {
 		ARN:              aws.ToString(role.Arn),
 		ID:               aws.ToString(role.RoleId),
 		Description:      aws.ToString(role.Description),
-		AssumeRolePolicy: aws.ToString(role.AssumeRolePolicyDocument),
+		AssumeRolePolicy: unescapeIAMDocument(aws.ToString(role.AssumeRolePolicyDocument)),
 		Tags:             iamTagsFromSDK(role.Tags),
 	}
 	if role.PermissionsBoundary != nil {

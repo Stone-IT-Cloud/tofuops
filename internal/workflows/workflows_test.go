@@ -171,12 +171,13 @@ func TestCILintTestJobRunsTheFullGate(t *testing.T) {
 		"go vet ./...",
 		"go test -race -coverprofile=coverage.out ./...",
 		"golangci-lint",
-		"v2.16.0",
+		"actionlint",
 		"go-version-file: go.mod",
 		"actions/upload-artifact",
-		"actionlint",
 		"CHANGELOG.md",
 	})
+	content := readFile(t, ".github", "workflows", "ci.yml")
+	containsAll(t, content, []string{"GOLANGCI_LINT_VERSION: v2.16.0", "ACTIONLINT_VERSION: v1.7.12"})
 }
 
 func TestCIPreCommitJobValidatesConfig(t *testing.T) {
@@ -222,6 +223,9 @@ func TestCIBuildMatrixCoversSixTargets(t *testing.T) {
 	doc := loadYAML(t, ".github", "workflows", "ci.yml")
 	job := childMap(t, childMap(t, doc, "jobs"), "build-matrix")
 	matrix := childMap(t, childMap(t, job, "strategy"), "matrix")
+	if jobText(t, doc, "build-matrix") == "" || !strings.Contains(jobText(t, doc, "build-matrix"), "cache: false") {
+		t.Error("the cross-compile matrix must not cache the module cache: its empty entry poisons the shared key")
+	}
 
 	assertSetEqual(t, stringList(t, matrix, "goos"), []string{"linux", "darwin", "windows"})
 	assertSetEqual(t, stringList(t, matrix, "goarch"), []string{"amd64", "arm64"})
@@ -331,5 +335,25 @@ func TestCodeReviewWorkflowDiffsTheEventCommits(t *testing.T) {
 		"BASE_SHA: ${{ github.event.pull_request.base.sha }}",
 		"HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
 		`git diff "$BASE_SHA...$HEAD_SHA"`,
+	})
+}
+
+// TestCICachesThePinnedGoTools pins the two caches that keep a run fast: the
+// module cache for the Go toolchain and the compiled tool binaries keyed by
+// their pinned versions, so a pull request never re-downloads golangci-lint's
+// module graph.
+func TestCICachesThePinnedGoTools(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	lint := jobText(t, doc, "lint-test")
+
+	containsAll(t, lint, []string{
+		"actions/cache",
+		"tools-cache",
+		"~/go/bin/golangci-lint",
+		"~/go/bin/actionlint",
+		"go-tools-${{ runner.os }}-golangci-${{ env.GOLANGCI_LINT_VERSION }}-actionlint-${{ env.ACTIONLINT_VERSION }}",
+		"if: steps.tools-cache.outputs.cache-hit != 'true'",
+		"github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${{ env.GOLANGCI_LINT_VERSION }}",
+		"github.com/rhysd/actionlint/cmd/actionlint@${{ env.ACTIONLINT_VERSION }}",
 	})
 }

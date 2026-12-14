@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/exitcode"
@@ -56,8 +59,6 @@ func TestVersionJSONOutput(t *testing.T) {
 }
 
 func TestVersionDefaultsAreDevelopmentValues(t *testing.T) {
-	setBuildInfo(t, "dev", "none", "unknown")
-
 	code, stdout, _ := runCLI(t, "version")
 
 	if code != exitcode.OK {
@@ -66,5 +67,22 @@ func TestVersionDefaultsAreDevelopmentValues(t *testing.T) {
 	want := "tofuops dev (commit none, built unknown) — MIT License\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+// failingWriter rejects every write, standing in for a closed or full stdout.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
+
+func TestVersionReportsStdoutWriteFailures(t *testing.T) {
+	setBuildInfo(t, "1.2.3", "abc1234", "2026-01-02")
+	for _, args := range [][]string{{"version"}, {"version", "--json"}} {
+		var errOut bytes.Buffer
+		code := Run(context.Background(), args, failingWriter{}, &errOut)
+
+		if code != exitcode.AWS {
+			t.Errorf("%v: exit code = %d, want %d (%s)", args, code, exitcode.AWS, errOut.String())
+		}
 	}
 }

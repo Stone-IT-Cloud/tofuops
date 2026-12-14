@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -85,35 +86,92 @@ func (r registry) run(ctx context.Context, args []string, stdout, stderr io.Writ
 
 func runCommand(ctx context.Context, cmd Command, args []string, stdout, stderr io.Writer) int {
 	fs := cmd.NewFlagSet()
+	if fs.Lookup("help") == nil {
+		fs.Bool("help", false, "print this help and exit")
+	}
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			writeCommandHelp(stdout, cmd)
-			return exitcode.OK
-		}
+	wantsJSON := jsonRequested(fs, args)
+	if err := fs.Parse(normalizeHelp(args)); err != nil {
 		writef(stderr, "%s: %v\n", programName, err)
 		writeCommandHelp(stderr, cmd)
+		if wantsJSON {
+			writeJSONError(stdout, err.Error())
+		}
 		return exitcode.Usage
 	}
+	if boolFlag(fs, "help") {
+		writeCommandHelp(stdout, cmd)
+		return exitcode.OK
+	}
 	if err := cmd.Run(ctx, fs, stdout, stderr); err != nil {
-		return reportError(stderr, err)
+		return reportError(stdout, stderr, wantsJSON || boolFlag(fs, "json"), err)
 	}
 	return exitcode.OK
 }
 
 // reportError prints the failure unless it is a silent exit and returns the
-// process exit code it maps to.
-func reportError(stderr io.Writer, err error) int {
+// process exit code it maps to. Under --json the failure is also reported as
+// one JSON document on stdout, so scripts always parse a single document.
+func reportError(stdout, stderr io.Writer, jsonMode bool, err error) int {
 	var coded *exitcode.Error
-	if errors.As(err, &coded) {
-		if coded.Err != nil {
-			writef(stderr, "%s: %v\n", programName, err)
-		}
+	if errors.As(err, &coded) && coded.Err == nil {
 		return coded.Code
 	}
+	if jsonMode {
+		writeJSONError(stdout, err.Error())
+	}
 	writef(stderr, "%s: %v\n", programName, err)
+	if coded != nil {
+		return coded.Code
+	}
 	return exitcode.Usage
+}
+
+// normalizeHelp rewrites the short -h flag into --help so it parses like any
+// other flag and an unknown flag typed next to it is still reported.
+func normalizeHelp(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i, arg := range args {
+		if arg == "--" {
+			out = append(out, args[i:]...)
+			break
+		}
+		if arg == "-h" {
+			arg = "--help"
+		}
+		out = append(out, arg)
+	}
+	return out
+}
+
+// jsonRequested reports whether the arguments ask for JSON output. It runs on
+// the raw argument list so a flag error can still emit the JSON error document.
+func jsonRequested(fs *flag.FlagSet, args []string) bool {
+	if fs.Lookup("json") == nil {
+		return false
+	}
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		switch arg {
+		case "-json", "--json", "-json=true", "--json=true", "-json=1", "--json=1":
+			return true
+		}
+	}
+	return false
+}
+
+// jsonErrorDocument is the JSON document printed under --json when a command
+// fails before it produces its normal output.
+type jsonErrorDocument struct {
+	SchemaVersion int    `json:"schema_version"`
+	Error         string `json:"error"`
+}
+
+func writeJSONError(w io.Writer, message string) {
+	_ = json.NewEncoder(w).Encode(jsonErrorDocument{SchemaVersion: 1, Error: message})
 }
 
 func writeHelp(w io.Writer, r registry) {

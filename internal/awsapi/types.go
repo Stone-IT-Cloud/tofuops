@@ -1,0 +1,197 @@
+package awsapi
+
+import "time"
+
+// VersioningStatus is the versioning state of a bucket. The empty status means
+// the bucket has never had versioning configured.
+type VersioningStatus string
+
+// Bucket versioning states.
+const (
+	// VersioningUnset is a bucket without a versioning configuration.
+	VersioningUnset VersioningStatus = ""
+	// VersioningEnabled keeps every object version.
+	VersioningEnabled VersioningStatus = "Enabled"
+	// VersioningSuspended keeps existing versions and stops new ones.
+	VersioningSuspended VersioningStatus = "Suspended"
+)
+
+// KeySpec is the type of a KMS key.
+type KeySpec string
+
+// KMS key specs used by tofuops.
+const (
+	// KeySpecSymmetricDefault is the default 256-bit symmetric key that SSE-KMS
+	// on S3 requires.
+	KeySpecSymmetricDefault KeySpec = "SYMMETRIC_DEFAULT"
+)
+
+// Encryption algorithms for a bucket's default server-side encryption.
+const (
+	// EncryptionAES256 is SSE-S3.
+	EncryptionAES256 = "AES256"
+	// EncryptionKMS is SSE-KMS, which needs Encryption.KMSKeyID.
+	EncryptionKMS = "aws:kms"
+)
+
+// Bucket ownership rules accepted by S3.
+const (
+	// OwnershipBucketOwnerEnforced disables ACLs and makes the bucket owner own
+	// every object.
+	OwnershipBucketOwnerEnforced = "BucketOwnerEnforced"
+	// OwnershipBucketOwnerPreferred hands ACL-enabled objects to the bucket owner.
+	OwnershipBucketOwnerPreferred = "BucketOwnerPreferred"
+	// OwnershipObjectWriter keeps the uploading account as the object owner.
+	OwnershipObjectWriter = "ObjectWriter"
+)
+
+// SSM parameter types.
+const (
+	// ParameterTypeString is an unencrypted SSM parameter.
+	ParameterTypeString = "String"
+	// ParameterTypeSecureString is an SSM parameter encrypted with KMS.
+	ParameterTypeSecureString = "SecureString"
+)
+
+// Identity is the caller identity STS reports for the current credentials.
+type Identity struct {
+	Account string
+	ARN     string
+	UserID  string
+}
+
+// ObjectMeta describes one stored object version without its body.
+type ObjectMeta struct {
+	VersionID    string
+	ETag         string
+	Size         int64
+	LastModified time.Time
+}
+
+// ObjectVersion is one entry of a bucket version listing. DeleteMarker marks a
+// version that only records the deletion of its key.
+type ObjectVersion struct {
+	Key          string
+	VersionID    string
+	ETag         string
+	Size         int64
+	IsLatest     bool
+	LastModified time.Time
+	DeleteMarker bool
+}
+
+// PutOptions are the optional inputs of an object write.
+type PutOptions struct {
+	// IfNoneMatch makes the write conditional: "*" fails with
+	// ErrPreconditionFailed when the key already exists, any other value fails
+	// when the current ETag differs.
+	IfNoneMatch string
+	// VersionID is the version the caller believes it is replacing. S3 assigns
+	// versions on write and has no request field for it, so the real adapter
+	// carries it without sending it and the fakes ignore it.
+	VersionID string
+	// ContentType is the MIME type stored with the object.
+	ContentType string
+}
+
+// LifecycleRules is the typed model of the lifecycle rules tofuops manages on
+// the state bucket: abort incomplete multipart uploads and expire noncurrent
+// object versions. A zero day count leaves that rule out.
+type LifecycleRules struct {
+	Prefix                             string
+	AbortIncompleteMultipartUploadDays int32
+	ExpireNoncurrentVersionDays        int32
+}
+
+// Encryption is the default server-side encryption of a bucket.
+type Encryption struct {
+	Algorithm        string
+	KMSKeyID         string
+	BucketKeyEnabled bool
+}
+
+// PublicAccessBlock is the S3 Block Public Access configuration of a bucket.
+type PublicAccessBlock struct {
+	BlockPublicACLs       bool
+	IgnorePublicACLs      bool
+	BlockPublicPolicy     bool
+	RestrictPublicBuckets bool
+}
+
+// OwnershipControls is the object ownership setting of a bucket.
+type OwnershipControls struct {
+	ObjectOwnership string
+}
+
+// TrustPolicy describes the GitHub Actions OIDC trust relationship of a role.
+// The caller renders it into the assume-role policy document it puts on the
+// role, so the exact JSON layout belongs to the caller that owns the rule.
+type TrustPolicy struct {
+	ProviderARN  string
+	ProviderHost string
+	Audience     string
+	Subjects     []string
+}
+
+// OpenIDProvider is a GitHub OIDC identity provider registered in IAM.
+type OpenIDProvider struct {
+	ARN         string
+	URL         string
+	ClientIDs   []string
+	Thumbprints []string
+}
+
+// Role is an IAM role with the trust policy tofuops manages for it.
+type Role struct {
+	Name                string
+	ARN                 string
+	ID                  string
+	Description         string
+	AssumeRolePolicy    string
+	PermissionsBoundary string
+	Tags                map[string]string
+}
+
+// KeyMetadata describes a KMS key without exposing SDK types.
+type KeyMetadata struct {
+	KeyID       string
+	ARN         string
+	Description string
+	Spec        KeySpec
+	Enabled     bool
+}
+
+// Table describes the DynamoDB lock table.
+type Table struct {
+	Name               string
+	ARN                string
+	Status             string
+	KeyName            string
+	KeyType            string
+	KMSKeyARN          string
+	DeletionProtection bool
+}
+
+// Parameter is an SSM parameter, including its value.
+type Parameter struct {
+	Name    string
+	Value   string
+	Type    string
+	Version int64
+}
+
+// Secret is the metadata of a Secrets Manager secret, never its value.
+type Secret struct {
+	ARN         string
+	Name        string
+	Description string
+}
+
+// SecretValue is one version of a secret. Its Value is returned to the caller
+// that asked for it and must never reach the audit log or an error message.
+type SecretValue struct {
+	ARN       string
+	Name      string
+	VersionID string
+	Value     string
+}

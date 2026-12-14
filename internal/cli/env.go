@@ -187,7 +187,8 @@ func execWithSecrets(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wr
 	loader := vault.Loader{Store: store, Env: env}
 	childEnv, err := loader.ChildEnv(ctx, os.Environ())
 	if err != nil {
-		return meta, exitcode.Usage, loaderError(store, env, err)
+		loaderErr := loaderError(store, env, err)
+		return meta, exitCodeOf(loaderErr), loaderErr
 	}
 	child := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // the operator supplies the command on purpose.
 	child.Env = childEnv

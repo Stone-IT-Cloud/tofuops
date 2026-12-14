@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"runtime"
 	"strings"
 	"testing"
@@ -159,5 +160,26 @@ func TestEnvExecReportsAMissingPayload(t *testing.T) {
 	}
 	if !strings.Contains(stderr, ssmEntryDev) {
 		t.Errorf("stderr = %q, want it to name the entry", stderr)
+	}
+}
+
+func TestEnvExecRecordsTheRealExitCodeWhenTheStoreFails(t *testing.T) {
+	root, configPath, auditPath := secretsRepo(t, secretsSSMBlock)
+	fake := &fakes.FakeSSM{}
+	fake.SetError("GetParameter", errors.New("throttled by the service"))
+	withFakeSecretClients(t, fakeSecretClients{ssm: fake})
+
+	code, _, _ := runCLI(t, "env", "exec", "--env", "dev", "--config", configPath,
+		"--repo", root, "--", "env")
+
+	if code != exitcode.AWS {
+		t.Fatalf("exit = %d, want %d for a store failure that is not a permission problem", code, exitcode.AWS)
+	}
+	records := readAuditRecords(t, auditPath)
+	if len(records) != 1 {
+		t.Fatalf("audit records = %d, want 1", len(records))
+	}
+	if records[0].ExitCode != code {
+		t.Errorf("audit exit_code = %d, want the process exit code %d", records[0].ExitCode, code)
 	}
 }

@@ -44,7 +44,7 @@ Never bypass a hook with `git commit --no-verify`. Two hooks degrade gracefully 
 | `build-matrix` | The six cross-compiles (linux/darwin/windows × amd64/arm64) with `CGO_ENABLED=0`. |
 | `sast` | semgrep with `.semgrep/rules.yml` plus the registry packs for Go and leaked secrets. |
 
-Caching keeps a run short: `setup-go` restores the module and build caches for `lint-test`, `codeql` and `release` (the `build-matrix` jobs set `cache: false`, because a job that downloads nothing would otherwise win the shared cache key with an empty archive and force every later run to download everything again), and an explicit `actions/cache` entry stores the `golangci-lint` and `actionlint` binaries keyed by their pinned versions, so golangci-lint's module graph is compiled once per version instead of on every run.
+Caching keeps a run short: `setup-go` restores the module and build caches for `lint-test`, `codeql` and `release` (the `build-matrix` jobs set `cache: false`, because a job that downloads nothing would otherwise win the shared cache key with an empty archive and force every later run to download everything again), and an explicit `actions/cache` entry stores the `golangci-lint` and `actionlint` binaries keyed by the runner OS, the `go.mod` hash, the pinned tool versions and their resolved Go toolchain, so golangci-lint's module graph is compiled once per version instead of on every run. A step after the restore or install verifies that each restored binary reports the expected version before the gates use it.
 
 `.github/workflows/codeql.yml` adds the CodeQL analysis on its own workflow, because code scanning needs the `security-events: write` permission that the pull request pipeline does not grant.
 

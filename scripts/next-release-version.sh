@@ -37,7 +37,15 @@ release_exists() {
   gh release view "$1" --repo "${repository}" >/dev/null 2>&1
 }
 
-current=$(git tag --points-at HEAD 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)
+# Tag lookups go through bash regexes rather than `... | grep -q`: under
+# pipefail a producer that meets an early-closing reader dies on SIGPIPE.
+current=""
+while IFS= read -r tag; do
+  if [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+    current="${tag}"
+    break
+  fi
+done < <(git tag --points-at HEAD 2>/dev/null || true)
 if [ -n "${current}" ]; then
   if release_exists "${current}"; then
     echo "already released: ${current} is tagged and published"
@@ -57,15 +65,17 @@ bump_from_commits() {
   if git rev-parse -q --verify "refs/tags/${base}" >/dev/null 2>&1; then
     range="${base}..HEAD"
   fi
-  local subjects bodies
+  local subjects bodies nl=$'\n'
   subjects=$(git log --format='%s' "${range}" || true)
   bodies=$(git log --format='%b' "${range}" || true)
-  if printf '%s\n' "${subjects}" | grep -qE '^[a-zA-Z]+(\([^)]*\))?!:' ||
-    printf '%s\n' "${bodies}" | grep -q 'BREAKING CHANGE'; then
+  local re_bang="(^|${nl})[a-zA-Z]+(\([^)]*\))?!:"
+  local re_feat="(^|${nl})feat(\([^)]*\))?:"
+  local re_break="(^|${nl})BREAKING[[:space:]-]+CHANGE:"
+  if [[ "${subjects}" =~ $re_bang ]] || [[ "${bodies}" =~ $re_break ]]; then
     echo major
     return
   fi
-  if printf '%s\n' "${subjects}" | grep -qE '^feat(\([^)]*\))?:'; then
+  if [[ "${subjects}" =~ $re_feat ]]; then
     echo minor
     return
   fi
@@ -73,7 +83,24 @@ bump_from_commits() {
 }
 
 # A prerelease suffix is not a bump base: only vX.Y.Z tags take part.
-latest=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+latest=""
+while IFS= read -r tag; do
+  if [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    latest="${tag}"
+    break
+  fi
+done < <(git tag --list 'v*' --sort=-v:refname || true)
+
+# A commit behind the newest release is superseded: releasing it would publish
+# older code under a higher version, because merges can finish CI out of order.
+if [ -n "${latest}" ]; then
+  latest_commit=$(git rev-list -n1 "${latest}")
+  if ! git merge-base --is-ancestor "${latest_commit}" HEAD 2>/dev/null; then
+    echo "superseded: ${latest} was already released from a later commit"
+    emit "skip=true"
+    exit 0
+  fi
+fi
 latest=${latest:-v0.0.0}
 IFS=. read -r major minor micro <<< "${latest#v}"
 

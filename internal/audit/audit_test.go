@@ -153,16 +153,18 @@ func TestReadLastReturnsTheLastNAndIgnoresATruncatedTail(t *testing.T) {
 		t.Fatalf("close audit log: %v", closeErr)
 	}
 
-	records, err := w.ReadLast(2)
+	// A later append must close the broken line instead of joining it.
+	if appendErr := w.Append(sampleRecord()); appendErr != nil {
+		t.Fatalf("Append after the truncated tail: %v", appendErr)
+	}
+
+	records, err := w.ReadLast(3)
 
 	if err != nil {
 		t.Fatalf("ReadLast: %v", err)
 	}
-	if len(records) != 2 {
-		t.Fatalf("ReadLast returned %d records, want 2", len(records))
-	}
-	if records[0].Command != "b" || records[1].Command != "c" {
-		t.Errorf("ReadLast commands = %q, %q; want b, c", records[0].Command, records[1].Command)
+	if len(records) != 3 || records[0].Command != "b" || records[1].Command != "c" || records[2].Command != "setup" {
+		t.Errorf("ReadLast = %+v, want b, c and the record appended after the truncation", records)
 	}
 }
 

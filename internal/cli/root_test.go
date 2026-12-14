@@ -207,3 +207,30 @@ func TestHelpDoesNotSwallowAnUnknownFlag(t *testing.T) {
 		t.Errorf("stderr = %q, want it to name the bad flag", stderr)
 	}
 }
+
+func TestJSONFlagFollowsTheParsedValue(t *testing.T) {
+	cases := []struct {
+		name     string
+		args     []string
+		wantJSON bool
+	}{
+		{"final value wins", []string{"version", "--json", "--json=false", "extra"}, false},
+		{"go boolean spelling", []string{"version", "--json=TRUE", "--nope"}, true},
+	}
+	for _, tc := range cases {
+		code, stdout, stderr := runCLI(t, tc.args...)
+		if code != exitcode.Usage || stderr == "" {
+			t.Errorf("%s: exit %d, stderr %q; want exit 2 with a message", tc.name, code, stderr)
+		}
+		gotJSON := strings.HasPrefix(stdout, `{"schema_version":1,"error":`)
+		if gotJSON != tc.wantJSON {
+			t.Errorf("%s: json document = %v (stdout %q), want %v", tc.name, gotJSON, stdout, tc.wantJSON)
+		}
+	}
+}
+
+func TestDoubleDashHStillPrintsHelp(t *testing.T) {
+	if code, stdout, _ := runCLI(t, "version", "--h"); code != exitcode.OK || !strings.Contains(stdout, "Usage:") {
+		t.Errorf("version --h: exit %d, stdout %q; want the help text", code, stdout)
+	}
+}

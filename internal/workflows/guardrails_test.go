@@ -252,6 +252,7 @@ func TestNextReleaseVersionScriptBumpsFromConventionalCommits(t *testing.T) {
 		{"bang bumps major", []string{"v0.3.4"}, []string{"feat!: next"}, "version=v1.0.0"},
 		{"breaking footer bumps major", []string{"v0.3.4"}, []string{"fix: next\n\nBREAKING CHANGE: config format"}, "version=v1.0.0"},
 		{"docs only bumps patch", []string{"v0.3.4"}, []string{"docs: next"}, "version=v0.3.5"},
+		{"prose about the convention is not breaking", []string{"v0.3.4"}, []string{"docs: next\n\nThis explains the BREAKING CHANGE: convention."}, "version=v0.3.5"},
 		{"prerelease is not a bump base", []string{"v0.1.3", "v0.2.0-rc.1"}, []string{"feat: next"}, "version=v0.2.0"},
 		{"only prereleases start from v0.0.0", []string{"v0.2.0-rc.1"}, []string{"fix: next"}, "version=v0.0.1"},
 	}
@@ -551,5 +552,16 @@ func TestNextReleaseVersionScriptResolvesTheRepositoryFromGithubEnv(t *testing.T
 	}
 	if !strings.Contains(string(logged), "--repo Stone-IT-Cloud/tofuops") {
 		t.Errorf("gh was called with %q, want --repo from GITHUB_REPOSITORY", logged)
+	}
+}
+
+func TestNextReleaseVersionScriptSkipsACommitBehindTheLatestRelease(t *testing.T) {
+	repo := initTempRepo(t, nil, "fix: a", "fix: b")
+	gitRun(t, repo, "tag", "v0.3.5")
+	gitRun(t, repo, "checkout", "-q", "HEAD~1")
+
+	code, output := runReleaseVersionScript(t, repo, map[string]string{"TOFUOPS_LABELS": "", "TOFUOPS_RELEASE_EXISTS": "false"})
+	if code != 0 || !strings.Contains(output, "skip=true") || strings.Contains(output, "version=") {
+		t.Errorf("exit %d, output = %q; want skip=true and no version for a superseded commit", code, output)
 	}
 }

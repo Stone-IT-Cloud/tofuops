@@ -24,7 +24,7 @@ jobs:
     # A release ships only from a green CI run triggered by a push of this
     # repository: fork pull requests and dispatches of other events are ignored.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
@@ -46,26 +46,34 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: ./scripts/next-release-version.sh
       - name: Create the annotated tag
+        id: tag
         if: steps.version.outputs.skip != 'true'
         env:
-          NEXT_VERSION: ${{ steps.version.outputs.version }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          existing=$(git rev-parse -q --verify "refs/tags/$NEXT_VERSION^{commit}" || true)
-          if [ -n "$existing" ]; then
-            if [ "$existing" = "$HEAD_SHA" ]; then
-              echo "tag $NEXT_VERSION already points at $HEAD_SHA; nothing new to tag"
-              exit 0
-            fi
-            echo "::error::tag $NEXT_VERSION already points at $existing, not at $HEAD_SHA; rerun the release"
-            exit 1
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$NEXT_VERSION" -m "Release $NEXT_VERSION"
-          git push origin "$NEXT_VERSION"
+          # Concurrent green commits can pick the same next version, so the allocation is retried.
+          for attempt in 1 2 3; do
+            git fetch --tags --quiet --force origin
+            output=$(GITHUB_OUTPUT='' ./scripts/next-release-version.sh)
+            if [[ "$output" == *"skip=true"* ]]; then
+              echo "nothing to publish for $HEAD_SHA"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            next=$(sed -n 's/^version=//p' <<<"$output")
+            if git tag -a "$next" -m "Release $next" "$HEAD_SHA" 2>/dev/null && git push --quiet origin "$next"; then
+              echo "version=$next" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git tag -d "$next" >/dev/null 2>&1 || true
+            echo "attempt $attempt: tag $next was taken by a concurrent release; recomputing"
+          done
+          echo "::error::could not allocate a release tag after 3 attempts"
+          exit 1
       - name: Publish the release artifacts
-        if: steps.version.outputs.skip != 'true'
+        if: steps.tag.outputs.skip != 'true'
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser

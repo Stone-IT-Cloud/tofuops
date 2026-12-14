@@ -33,6 +33,19 @@ pre-commit run --all-files
 
 Never bypass a hook with `git commit --no-verify`. Two hooks degrade gracefully instead of blocking first-time contributors: `go-lint` skips with a message when no Go toolchain is available, and `semgrep` skips with a message when the `semgrep` binary is missing. CI always installs both and never skips.
 
+## CI pipeline
+
+`.github/workflows/ci.yml` gives every gate exactly one owner, so a pull request never pays for the same check twice:
+
+| Job | What it runs |
+|-----|--------------|
+| `lint-test` | `go build ./...`, `go vet ./...`, `go test -race -coverprofile=coverage.out ./...` (every Go test, including `internal/docscheck` once it exists), golangci-lint at the pinned version, actionlint over `.github/workflows`, the changelog reminder, and the coverage artifact. |
+| `pre-commit` | `pre-commit validate-config` and `pre-commit run --all-files` for the hooks CI does not run elsewhere, with `SKIP=go-fmt,go-build,go-vet,go-lint,go-test,docs-gate,semgrep`. No Go toolchain is installed in this job. |
+| `build-matrix` | The six cross-compiles (linux/darwin/windows × amd64/arm64) with `CGO_ENABLED=0`. |
+| `sast` | semgrep with `.semgrep/rules.yml` plus the registry packs for Go and leaked secrets. |
+
+`.github/workflows/codeql.yml` adds the CodeQL analysis on its own workflow, because code scanning needs the `security-events: write` permission that the pull request pipeline does not grant.
+
 ## Tests and fakes
 
 - Tests never talk to real AWS. The in-memory fakes in `internal/awsapi/fakes` (issue #4 of the v0.1 epic) record every call in `Calls []string`, so a test can assert that `setup`, `check`, `import`, `secrets list`, `state list` and `lock status` issue no mutating AWS call.

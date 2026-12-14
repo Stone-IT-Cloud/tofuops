@@ -451,3 +451,34 @@ func TestCIVerifiesToolsAfterBothInstalls(t *testing.T) {
 		}
 	}
 }
+
+// TestReleaseTagStepKeepsAuthAndReusesAPushedTag covers the two failure modes a
+// release rerun hits: an unauthenticated version computation drops the PR
+// labels, and a tag pushed by a failed run must be reused instead of recreated.
+func TestReleaseTagStepKeepsAuthAndReusesAPushedTag(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "release.yml")
+	job := childMap(t, childMap(t, doc, "jobs"), "release")
+	for _, raw := range childList(t, job, "steps") {
+		step, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("step is not a mapping: %v", raw)
+		}
+		name, _ := step["name"].(string)
+		if name != "Compute the next version" && name != "Create the annotated tag" {
+			continue
+		}
+		env, ok := step["env"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s has no env block", name)
+		}
+		if token, _ := env["GH_TOKEN"].(string); !strings.Contains(token, "secrets.GITHUB_TOKEN") {
+			t.Errorf("%s: GH_TOKEN = %q, want the token so labels and release lookups work", name, token)
+		}
+	}
+
+	tag := jobText(t, doc, "release")
+	containsAll(t, tag, []string{
+		`git rev-parse -q --verify "refs/tags/$next^{commit}"`,
+		`[ "$existing" = "$HEAD_SHA" ]`,
+	})
+}

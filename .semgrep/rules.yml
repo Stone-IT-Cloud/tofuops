@@ -32,14 +32,15 @@ rules:
       Delete calls belong behind internal/state/approval.go: setup contains no
       delete call at all and destructive paths need a typed confirmation plus a
       backup (AGENTS.md safety invariants). internal/awsapi only implements the
-      Delete* port methods; the guard lives in the callers, so the adapters are
-      excluded here.
+      Delete* port methods and internal/backend/lock.go releases its own lock
+      object; the guard lives in the callers, so both are excluded here.
     paths:
       include:
         - internal/**
       exclude:
         - internal/state/approval.go
         - internal/awsapi/**
+        - internal/backend/lock.go
         - "**/*_test.go"
         - "**/fakes/**"
     patterns:

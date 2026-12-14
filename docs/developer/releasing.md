@@ -4,22 +4,26 @@ This guide explains how a merge to `main` becomes a tagged release with binaries
 
 ## Every merge to main releases
 
-`.github/workflows/release.yml` triggers on a completed `CI` run on `main` (and never on a red one), and can also be started by hand with `workflow_dispatch`. It performs four steps:
+`.github/workflows/release.yml` triggers on a completed `CI` run on `main`, and can also be started by hand with `workflow_dispatch`. It performs four steps:
 
-1. Checks out `main` with full history and tags.
+1. Checks out `github.event.workflow_run.head_sha` with full history and tags. The run is bound to the commit whose CI passed, never to the moving tip of `main`, and it only runs for a successful `push` of this repository — a fork pull request that turns CI green never starts a release.
 2. Computes the next version with `scripts/next-release-version.sh`.
-3. Creates an annotated tag `vX.Y.Z` on `HEAD` and pushes it.
+3. Creates an annotated tag `vX.Y.Z` on that commit and pushes it.
 4. Runs `goreleaser release --clean` (goreleaser v2) with `GITHUB_TOKEN`, which builds the artifacts and publishes the GitHub Release.
+
+Each commit gets its own concurrency group (`release-<head_sha>`), so a pending release for one merge is never replaced by the release of another merge. Before tagging, the workflow reads the existing tag with `git rev-parse -q --verify "refs/tags/$NEXT_VERSION^{commit}"`: a tag that already points at this commit is a no-op, and a tag that points at a different commit fails the run loudly instead of publishing the wrong code.
 
 ## The version bump
 
-The script reads the latest tag (`git tag --list 'v*' --sort=-v:refname`), defaults to `v0.0.0` when the repository has no tag yet, and bumps:
+The script reads the highest stable tag, defaults to `v0.0.0` when the repository has no stable tag yet, and bumps:
 
 - **patch** by default (`v0.3.4` becomes `v0.3.5`),
 - **minor** when the merged pull request carries the label `release:minor` (`v0.3.4` becomes `v0.4.0`),
 - **major** when it carries `release:major` (`v0.3.4` becomes `v1.0.0`); major wins if both labels are present.
 
-The labels are read from the pull request attached to the merge commit through the GitHub API (`commits/<sha>/pulls`); when no pull request, no label or the API call fails, the bump stays patch. When `HEAD` already carries a version tag the script reports `skip=true`, the tag step and goreleaser are skipped, and the run ends successfully: a repeated run for the same commit never creates a duplicate tag or release.
+Only tags of the form `vX.Y.Z` are bump bases: a prerelease such as `v0.2.0-rc.1` never becomes the arithmetic base of a bump.
+
+The labels are read from the pull request attached to the merge commit through the GitHub API (`commits/<sha>/pulls`); when no pull request, no label or the API call fails, the bump stays patch. When `HEAD` already carries a version tag the script asks GitHub whether that tag has a published release: when it does, the script reports `skip=true` and the tag step and goreleaser are skipped, so a repeated run for the same commit creates no duplicate tag or release; when a tag exists without a release (a publish step failed after tagging), the script reports that same version with `skip=false` so the artifacts are published on the retry.
 
 Conventional Commit prefixes are validated by the `commit-msg` hook and grouped in the release notes; `docs:` and `chore:` commits are left out of the notes.
 
@@ -65,3 +69,11 @@ The manual run uses the same script, so it bumps patch by default and skips when
 ## Prereleases and drafts
 
 `release.github.prerelease: auto` marks a version with a suffix (for example `v0.2.0-rc.1`) as a prerelease, and `release.draft: false` publishes the release immediately. Release notes are grouped from the commit history; `CHANGELOG.md` is curated by hand for milestones and never rewritten by the workflow.
+
+## Branch cleanup
+
+The repository sets `delete_branch_on_merge`, so GitHub deletes the head branch of a merged pull request as soon as the merge lands. Branches of forks are never deleted, because GitHub does not remove branches in someone else's repository. When a merged branch survives, delete it by hand:
+
+```bash
+git push origin --delete <branch>
+```

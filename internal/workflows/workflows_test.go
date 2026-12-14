@@ -11,7 +11,7 @@ var (
 	pinnedSHA    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	versionLabel = regexp.MustCompile(`^#\s*v\d+\.\d+\.\d+`)
 	geminiPin    = "Stone-IT-Cloud/gemini-code-review-action@21ce99c4b5bbf57487f81ebebaaaaffeb36b05d4"
-	workflows    = []string{"ci.yml", "code-review.yml", "release.yml"}
+	workflows    = []string{"ci.yml", "code-review.yml", "codeql.yml", "release.yml"}
 )
 
 func workflowFiles(t *testing.T) []string {
@@ -264,5 +264,56 @@ func TestCodeReviewWorkflowCommentsWithGemini(t *testing.T) {
 		"pull_request_chunk_size: \"100000\"",
 		"fetch-depth: 0",
 		"git diff",
+	})
+}
+
+func TestCodeQLWorkflowScansGoOnPullRequestsAndMain(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "codeql.yml")
+	trigger := onSection(t, doc)
+
+	if _, ok := trigger["pull_request"]; !ok {
+		t.Error("codeql workflow must run on pull_request")
+	}
+	if _, ok := trigger["schedule"]; !ok {
+		t.Error("codeql workflow must keep a schedule")
+	}
+	perms := childMap(t, doc, "permissions")
+	if childString(t, perms, "security-events") != "write" || childString(t, perms, "contents") != "read" {
+		t.Errorf("codeql permissions = %v, want contents read and security-events write", perms)
+	}
+	text := jobText(t, doc, "analyze")
+	containsAll(t, text, []string{
+		"github/codeql-action/init",
+		"github/codeql-action/analyze",
+		"languages: go",
+		"go build ./...",
+	})
+}
+
+func TestReleaseWorkflowBindsToTheVerifiedCommit(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "release.yml")
+	content := readFile(t, ".github", "workflows", "release.yml")
+	job := childMap(t, childMap(t, doc, "jobs"), "release")
+
+	condition := childString(t, job, "if")
+	containsAll(t, condition, []string{
+		"workflow_run.conclusion == 'success'",
+		"workflow_run.event == 'push'",
+		"workflow_run.head_repository.full_name == github.repository",
+	})
+	containsAll(t, content, []string{
+		"ref: ${{ github.event.workflow_run.head_sha || github.sha }}",
+		"group: release-${{ github.event.workflow_run.head_sha || github.sha }}",
+		"git rev-parse -q --verify",
+	})
+}
+
+func TestCodeReviewWorkflowDiffsTheEventCommits(t *testing.T) {
+	content := readFile(t, ".github", "workflows", "code-review.yml")
+
+	containsAll(t, content, []string{
+		"BASE_SHA: ${{ github.event.pull_request.base.sha }}",
+		"HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
+		`git diff "$BASE_SHA...$HEAD_SHA"`,
 	})
 }

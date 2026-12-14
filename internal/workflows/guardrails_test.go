@@ -236,17 +236,19 @@ func TestCommitMsgScriptChecksConventionalCommits(t *testing.T) {
 func TestNextReleaseVersionScriptBumpsFromLabelsAndTags(t *testing.T) {
 	cases := []struct {
 		name   string
-		tag    string
+		tags   []string
 		labels string
 		want   string
 	}{
-		{"first release", "", "", "version=v0.0.1"},
-		{"patch bump", "v0.3.4", "enhancement\nbug", "version=v0.3.5"},
-		{"minor bump", "v0.3.4", "release:minor", "version=v0.4.0"},
-		{"major bump wins", "v0.3.4", "release:minor\nrelease:major", "version=v1.0.0"},
+		{"first release", nil, "", "version=v0.0.1"},
+		{"patch bump", []string{"v0.3.4"}, "enhancement\nbug", "version=v0.3.5"},
+		{"minor bump", []string{"v0.3.4"}, "release:minor", "version=v0.4.0"},
+		{"major bump wins", []string{"v0.3.4"}, "release:minor\nrelease:major", "version=v1.0.0"},
+		{"prerelease is not a bump base", []string{"v0.1.3", "v0.2.0-rc.1"}, "", "version=v0.1.4"},
+		{"only prereleases", []string{"v0.2.0-rc.1"}, "", "version=v0.0.1"},
 	}
 	for _, tc := range cases {
-		repo := initTempRepo(t, tc.tag)
+		repo := initTempRepo(t, tc.tags...)
 		code, output := runScriptIn(t, repo, map[string]string{"TOFUOPS_LABELS": tc.labels}, "scripts/next-release-version.sh")
 		if code != 0 {
 			t.Errorf("%s: exit %d (%s)", tc.name, code, output)
@@ -257,13 +259,12 @@ func TestNextReleaseVersionScriptBumpsFromLabelsAndTags(t *testing.T) {
 	}
 }
 
-func TestNextReleaseVersionScriptSkipsWhenHeadIsAlreadyTagged(t *testing.T) {
+func TestNextReleaseVersionScriptSkipsWhenHeadIsAlreadyReleased(t *testing.T) {
 	repo := initTempRepo(t, "v0.3.4")
-	if out, err := exec.Command("git", "-C", repo, "tag", "v0.3.5").CombinedOutput(); err != nil { //nolint:gosec // test helper: fixed git arguments.
-		t.Fatalf("git tag: %v (%s)", err, out)
-	}
+	gitRun(t, repo, "tag", "v0.3.5")
 
-	code, output := runScriptIn(t, repo, map[string]string{"TOFUOPS_LABELS": ""}, "scripts/next-release-version.sh")
+	env := map[string]string{"TOFUOPS_LABELS": "", "TOFUOPS_RELEASE_EXISTS": "true"}
+	code, output := runScriptIn(t, repo, env, "scripts/next-release-version.sh")
 
 	if code != 0 {
 		t.Fatalf("exit %d, want 0 (%s)", code, output)
@@ -273,9 +274,24 @@ func TestNextReleaseVersionScriptSkipsWhenHeadIsAlreadyTagged(t *testing.T) {
 	}
 }
 
+func TestNextReleaseVersionScriptRepublishesATagWithoutARelease(t *testing.T) {
+	repo := initTempRepo(t, "v0.3.4")
+	gitRun(t, repo, "tag", "v0.3.5")
+
+	env := map[string]string{"TOFUOPS_LABELS": "", "TOFUOPS_RELEASE_EXISTS": "false"}
+	code, output := runScriptIn(t, repo, env, "scripts/next-release-version.sh")
+
+	if code != 0 {
+		t.Fatalf("exit %d, want 0 (%s)", code, output)
+	}
+	if !strings.Contains(output, "version=v0.3.5") || !strings.Contains(output, "skip=false") {
+		t.Errorf("output = %q, want version=v0.3.5 and skip=false", output)
+	}
+}
+
 // initTempRepo builds a throwaway repository whose tagged commit is one commit
 // behind HEAD, so HEAD itself is never already released.
-func initTempRepo(t *testing.T, tag string) string {
+func initTempRepo(t *testing.T, tags ...string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell scripts are exercised on Unix CI runners")
@@ -287,7 +303,7 @@ func initTempRepo(t *testing.T, tag string) string {
 	gitRun(t, dir, "config", "user.name", "CI")
 	gitRun(t, dir, "add", "README.md")
 	gitRun(t, dir, "commit", "-q", "-m", "chore: seed")
-	if tag != "" {
+	for _, tag := range tags {
 		gitRun(t, dir, "tag", tag)
 	}
 	writeTemp(t, filepath.Join(dir, "README.md"), "next\n")
@@ -441,4 +457,32 @@ func runScript(t *testing.T, script string, args ...string) (int, string) {
 	}
 	t.Fatalf("run %s: %v (%s)", script, err, out)
 	return 1, string(out)
+}
+
+func TestGolangciScriptRefusesAnUnpinnedBinary(t *testing.T) {
+	script := readFile(t, "scripts", "run-golangci-lint.sh")
+
+	containsAll(t, script, []string{
+		"pinned_version=\"2.16.0\"",
+		`if [ "$installed" = "$pinned_version" ]; then`,
+		"golangci-lint --version",
+	})
+}
+
+func TestReleasingDocExplainsBranchCleanupAndCommitBinding(t *testing.T) {
+	doc := readFile(t, "docs", "developer", "releasing.md")
+
+	containsAll(t, doc, []string{
+		"delete_branch_on_merge",
+		"workflow_run.head_sha",
+		"git rev-parse -q --verify",
+	})
+}
+
+func TestCodeownersNamesBothOwners(t *testing.T) {
+	content := readFile(t, ".github", "CODEOWNERS")
+
+	if rule := regexp.MustCompile(`(?m)^\*\s+@alecavallo\s+@Stone-IT-Cloud\s*$`); !rule.MatchString(content) {
+		t.Errorf("CODEOWNERS has no default rule naming both owners:\n%s", content)
+	}
 }

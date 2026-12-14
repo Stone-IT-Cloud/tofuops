@@ -49,6 +49,7 @@ func commandRegistry() registry {
 	return registry{
 		"version": versionCommand(),
 		"env":     envCommand(),
+		"secrets": secretsCommand(),
 	}
 }
 

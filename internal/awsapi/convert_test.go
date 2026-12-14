@@ -302,3 +302,22 @@ func TestSecretConversions(t *testing.T) {
 		t.Errorf("secretValueFromSDK = %+v", value)
 	}
 }
+
+func TestRoleFromSDKUnescapesTheTrustPolicy(t *testing.T) {
+	role := roleFromSDK(&iamtypes.Role{
+		RoleName:                 aws.String("tofuops-plan"),
+		AssumeRolePolicyDocument: aws.String("%7B%22Version%22%3A%222012-10-17%22%7D"),
+	})
+
+	if role.AssumeRolePolicy != `{"Version":"2012-10-17"}` {
+		t.Errorf("AssumeRolePolicy = %q, want the decoded document", role.AssumeRolePolicy)
+	}
+}
+
+func TestUnequalPlusSurvivesPathUnescape(t *testing.T) {
+	encoded := "%7B%22Statement%22%3A%5B%7B%22Condition%22%3A%7B%22a%2Bb%22%3A%221%22%7D%7D%5D%7D"
+
+	if got := unescapeIAMDocument(encoded); !strings.Contains(got, "a+b") {
+		t.Errorf("unescapeIAMDocument = %q, want the literal + kept", got)
+	}
+}

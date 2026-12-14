@@ -713,11 +713,22 @@ func (i *RealIAM) GetPolicyVersion(ctx context.Context, policyARN string) (strin
 	return decodeIAMDocument("iam GetPolicyVersion", policyARN, out.PolicyVersion.Document)
 }
 
+// unescapeIAMDocument decodes a URL-encoded IAM document and keeps the raw
+// value when it is not encoded, so a malformed document never hides a role.
+func unescapeIAMDocument(raw string) string {
+	decoded, err := url.PathUnescape(raw)
+	if err != nil {
+		return raw
+	}
+	return decoded
+}
+
 // decodeIAMDocument unescapes the URL-encoded policy document IAM returns, so
-// callers always compare plain JSON.
+// callers always compare plain JSON. PathUnescape is used because IAM encodes
+// spaces as %20 and a literal + must survive decoding.
 func decodeIAMDocument(op, target string, document *string) (string, error) {
 	raw := aws.ToString(document)
-	decoded, err := url.QueryUnescape(raw)
+	decoded, err := url.PathUnescape(raw)
 	if err != nil {
 		return "", opError(op, target, fmt.Errorf("decode policy document: %w", err))
 	}

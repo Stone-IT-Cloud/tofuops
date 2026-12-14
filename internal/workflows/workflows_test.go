@@ -407,3 +407,44 @@ func TestCICachesThePinnedGoTools(t *testing.T) {
 		t.Errorf("golangci-lint step run = %v, want the lint invocation", lint["run"])
 	}
 }
+
+// TestCIVerifiesToolsAfterBothInstalls keeps the verification step honest: on a
+// cache miss the binaries only exist after their install steps, so the check
+// must run after both of them.
+func TestCIVerifiesToolsAfterBothInstalls(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	steps := childList(t, childMap(t, childMap(t, doc, "jobs"), "lint-test"), "steps")
+
+	index := map[string]int{}
+	for i, raw := range steps {
+		step, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("step is not a mapping: %v", raw)
+		}
+		if name, ok := step["name"].(string); ok {
+			index[name] = i
+		}
+	}
+	verify, ok := index["Verify the restored Go tools"]
+	if !ok {
+		t.Fatal("lint-test has no verification step")
+	}
+	for _, install := range []string{"Install golangci-lint", "Install actionlint"} {
+		at, ok := index[install]
+		if !ok {
+			t.Fatalf("lint-test has no %q step", install)
+		}
+		if verify < at {
+			t.Errorf("verification runs at position %d, before %q at %d: a cache miss would find no binary", verify, install, at)
+		}
+	}
+	for _, use := range []string{"golangci-lint", "Lint the workflows"} {
+		at, ok := index[use]
+		if !ok {
+			t.Fatalf("lint-test has no %q step", use)
+		}
+		if at < verify {
+			t.Errorf("%q runs at position %d, before the verification at %d", use, at, verify)
+		}
+	}
+}

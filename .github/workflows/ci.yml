@@ -47,6 +47,9 @@ jobs:
       - name: Install golangci-lint
         if: steps.tools-cache.outputs.cache-hit != 'true'
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${{ env.GOLANGCI_LINT_VERSION }}
+      - name: Install actionlint
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@${{ env.ACTIONLINT_VERSION }}
       - name: Verify the restored Go tools
         run: |
           "$(go env GOPATH)/bin/golangci-lint" --version | grep -Fq "${GOLANGCI_LINT_VERSION#v}"
@@ -54,9 +57,6 @@ jobs:
       - name: golangci-lint
         run: |
           "$(go env GOPATH)/bin/golangci-lint" run
-      - name: Install actionlint
-        if: steps.tools-cache.outputs.cache-hit != 'true'
-        run: go install github.com/rhysd/actionlint/cmd/actionlint@${{ env.ACTIONLINT_VERSION }}
       - name: Lint the workflows
         run: |
           ACTIONLINT="$(go env GOPATH)/bin/actionlint"

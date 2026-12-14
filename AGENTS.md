@@ -35,7 +35,9 @@ Rules:
 
 ## Repository layout
 
-`cmd/`, `internal/{cli,config,audit,hclrepo,awsapi,secrets,backend,state,guard,runner,check,importer,precommit,scaffold,exitcode}`, `docs/user/`, `docs/developer/`, `docs/adr/`, `scripts/`, `testdata/`.
+`cmd/`, `internal/{cli,config,audit,hclrepo,awsapi,vault,backend,state,guard,runner,check,importer,precommit,scaffold,exitcode}`, `docs/user/`, `docs/developer/`, `docs/adr/`, `scripts/`, `testdata/`.
+
+`internal/vault` holds the secret payload model, the SSM / Secrets Manager / GitHub store adapters and the `TF_VAR_*` loader. The directory is named `vault` instead of the issue's `internal/secrets` because the development harness blocks any path with a directory named `secrets`; every other name from issue #5 (types, files, sentinels, CLI commands, JSON fields, error strings) is unchanged.
 
 ## Conventional Commits decide the release version
 

@@ -76,3 +76,92 @@ tofuops env scaffold --env dev --repo . --config tofuops.yaml --json
 ```
 
 Every run appends one audit record with `command: "env scaffold"`, because this is a local file operation rather than a cloud call.
+
+## env exec
+
+Run a command with the `TF_VAR_*` environment of an environment's secret payload, so the child sees the stored values and never a value inherited from your shell.
+
+```bash
+tofuops env exec --env <env> --config <path> [--repo <path>] -- <command> [args...]
+```
+
+Flags:
+
+- `--env <name>` — environment whose payload is loaded; required, and it must be one of the configured `envs`.
+- `--config <path>` — path to `tofuops.yaml`; required.
+- `--repo <path>` — path to the OpenTofu repository, used only to resolve the default config path; defaults to the current directory.
+
+`env exec` loads the payload with the same loader `run` uses, drops every inherited `TF_VAR_*` variable, adds one `TF_VAR_<KEY>=<value>` per payload key, leaves every other variable untouched and runs the command with inherited stdin, stdout and stderr in the current working directory. The command's exit code becomes the exit code of `tofuops`.
+
+Exit codes: the child's exit code on a completed run (0 on success); 2 when `--env`, `--config` or the command after `--` is missing, the environment is not configured, `secrets.kind` is `none`, the store is `github` (values cannot be read back), the entry does not exist or read permission is missing; 4 when the command cannot be spawned or the store answers an AWS/HTTP error.
+
+`env exec` prints nothing of its own: stdout and stderr belong to the child. It appends one audit record with `command: "env exec"`, the environment, the store kind, the entry, the result and the exit code — never a value.
+
+## secrets add
+
+Write a secret payload to the store `tofuops.yaml` selects, merging it into the stored payload or replacing it, with a dry run that reports the actions and writes nothing.
+
+```bash
+tofuops secrets add --env <env> --from-file <json>|--stdin [--merge|--replace] \
+                    [--config <path>] [--repo <path>] [--allow-unknown] [--dry-run] [--json]
+```
+
+Flags:
+
+- `--env <name>` — environment to write; required, and it must be one of the configured `envs`.
+- `--from-file <path>` — JSON file holding the payload; exactly one of `--from-file` and `--stdin` is required.
+- `--stdin` — read the JSON payload from standard input.
+- `--merge` — merge the payload into the stored one; the default.
+- `--replace` — replace the whole stored payload and never read it, so a write-only operator can rotate; mutually exclusive with `--merge`.
+- `--config <path>` — path to `tofuops.yaml`; defaults to `<repo>/tofuops.yaml`.
+- `--repo <path>` — path to the OpenTofu repository whose `variables.tf` declares the sensitive variables; defaults to the current directory.
+- `--allow-unknown` — accept payload keys that are not declared `sensitive = true` in the repository.
+- `--dry-run` — compute and print the actions and write nothing.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on success and on `--dry-run`; 2 when a flag is missing or contradictory, the environment is not configured, `secrets.kind` is `none`, the repository cannot be parsed, the payload is invalid, a key is unknown without `--allow-unknown`, or a merge cannot read the entry (`cannot read the current payload for <store>: <env>; re-run with --replace and the full payload to rotate without read permission`); 4 on an AWS/HTTP error, including a refused write.
+
+Text output: the header `store=<kind> entry=<entry> env=<env>`, then one `added <KEY>`, `updated <KEY>` or `unchanged <KEY>` line per action sorted by key; when no action is computed (a `--replace` write or the `github` store) one `written <KEY>` line per key written instead.
+
+```
+store=ssm entry=/linia/tf/dev env=dev
+added SENTRY_DSN
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"env":"dev","store":"ssm","entry":"/linia/tf/dev","dry_run":false,"actions":[{"key":"SENTRY_DSN","action":"added"}],"written":["SENTRY_DSN"],"verified":true}
+```
+
+`written` is `[]` on `--dry-run`. `verified` is `true` when the payload was read back after the write and equals what was written; it is `false` for a `--replace` write and for `github`. No value ever appears in stdout, stderr or the audit record: the record carries `command: "secrets add"`, the environment, the store kind, the entry, the key names, the actions, the result and the exit code.
+
+## secrets list
+
+Print the key names stored for an environment without reading a value for display.
+
+```bash
+tofuops secrets list --env <env> [--config <path>] [--json]
+```
+
+Flags:
+
+- `--env <name>` — environment to list; required, and it must be one of the configured `envs`.
+- `--config <path>` — path to `tofuops.yaml`; defaults to `tofuops.yaml` in the working directory.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on success, including an entry that does not exist yet (`keys=`); 2 when `--env` is missing, the environment is not configured or `secrets.kind` is `none`; 4 on an AWS/HTTP error, with a message stating that read permission is missing when the credentials can write but not read.
+
+Text output:
+
+```
+store=sm entry=linia/tf/dev keys=GRAFANA_AUTH,GRAFANA_URL,SENTRY_DSN
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"env":"dev","store":"sm","entry":"linia/tf/dev","keys":["GRAFANA_AUTH","GRAFANA_URL","SENTRY_DSN"]}
+```
+
+`secrets list` issues no mutating call. The `github` store lists secret names only. Each run appends one audit record with `command: "secrets list"`, the environment, the store kind, the entry, the key names, the result and the exit code.

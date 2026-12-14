@@ -99,7 +99,12 @@ A secret payload is one JSON object per environment, stored at the secret entry 
 | Variable | Effect |
 |----------|--------|
 | `TOFUOPS_AUDIT_LOG` | Absolute or relative path of the JSONL audit log. When unset, the log goes to `$XDG_STATE_HOME/tofuops/audit.jsonl`, else `~/.local/state/tofuops/audit.jsonl` (`%LOCALAPPDATA%\tofuops\audit.jsonl` on Windows). |
+| `GITHUB_TOKEN` | Token the `github` secret store authenticates with. Needs `secrets: write` on the repository. |
+| `GH_TOKEN` | Fallback token used when `GITHUB_TOKEN` is unset. |
+| `GITHUB_API_URL` | Base URL of the GitHub REST API for the `github` store; defaults to `https://api.github.com`. |
 
 ## Audit record
 
-Every mutating command appends one JSON object per line to the audit log with these fields: `ts` (RFC3339, UTC), `tool` (`tofuops/<version>`), `command`, `project`, `account`, `region`, `caller_arn`, `env`, `plan_sha256`, `state_version_before`, `state_version_after`, `bucket`, `result` (`ok` or `error`), `exit_code`, `duration_ms`. Only `ts`, `tool`, `command`, `result` and `exit_code` are always present; the rest is omitted when empty, and no field can carry a secret value.
+Every mutating command appends one JSON object per line to the audit log with these fields: `ts` (RFC3339, UTC), `tool` (`tofuops/<version>`), `command`, `project`, `account`, `region`, `caller_arn`, `env`, `plan_sha256`, `state_version_before`, `state_version_after`, `bucket`, `store`, `entry`, `keys`, `actions`, `result` (`ok` or `error`), `exit_code`, `duration_ms`. Only `ts`, `tool`, `command`, `result` and `exit_code` are always present; the rest is omitted when empty, and no field can carry a secret value.
+
+The secret commands (`secrets add`, `secrets list`, `env exec`) fill `store` (the store kind: `ssm`, `sm` or `github`), `entry` (the store-specific entry name), `keys` (the key names written or listed, sorted) and `actions` (one `<action> <KEY>` per action, such as `added SENTRY_DSN`). A key name is the only thing a secret operation records: the value never leaves the process except into a child environment.

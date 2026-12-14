@@ -1,0 +1,56 @@
+name: Code review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  GEMINI_MODEL: gemini-3.8-flash
+  PR_DIFF_PATH: pr.diff
+
+jobs:
+  gemini-review:
+    name: Gemini review
+    # Fork pull requests never receive repository secrets, so the review runs
+    # only for branches of this repository.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Build the pull request diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF" "$HEAD_REF"
+          git diff "origin/$BASE_REF...origin/$HEAD_REF" > "$PR_DIFF_PATH"
+          wc -l "$PR_DIFF_PATH"
+      - uses: Stone-IT-Cloud/gemini-code-review-action@21ce99c4b5bbf57487f81ebebaaaaffeb36b05d4 # v1.8.1
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          github_repository: ${{ github.repository }}
+          github_pull_request_number: ${{ github.event.pull_request.number }}
+          git_commit_hash: ${{ github.event.pull_request.head.sha }}
+          model: ${{ env.GEMINI_MODEL }}
+          pull_request_diff_file: ${{ env.PR_DIFF_PATH }}
+          pull_request_chunk_size: "100000"
+          extra_prompt: |
+            You are reviewing a Go CLI that provisions an OpenTofu S3 backend on AWS.
+            Focus on: correctness of AWS SDK v2 usage; secret handling (no secret value may be
+            logged or printed); safety invariants (no delete calls outside the guarded approval
+            package); deterministic JSON output; cross-platform build safety (linux, darwin,
+            windows; amd64 and arm64); test quality (fakes, no network); documentation drift
+            against docs/ and AGENTS.md; SOLID/DRY/KISS/YAGNI.
+          log_level: INFO

@@ -1,0 +1,78 @@
+# Local executable side of the guardrails described in AGENTS.md.
+# Install with: pre-commit install --hook-type pre-commit --hook-type commit-msg
+default_install_hook_types: [pre-commit, commit-msg]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: mixed-line-ending
+      - id: check-json
+
+  - repo: local
+    hooks:
+      - id: go-fmt
+        name: go-fmt
+        description: Fail when a Go file is not gofmt-formatted (run gofmt -w yourself).
+        entry: scripts/gofmt-check.sh
+        language: system
+        types_or: [go]
+        pass_filenames: true
+
+      - id: go-build
+        name: go-build
+        entry: go build ./...
+        language: system
+        files: \.go$
+        pass_filenames: false
+
+      - id: go-vet
+        name: go-vet
+        entry: go vet ./...
+        language: system
+        files: \.go$
+        pass_filenames: false
+
+      - id: go-lint
+        name: go-lint
+        description: golangci-lint at the pinned version; skipped with a message when no Go toolchain is available.
+        entry: scripts/run-golangci-lint.sh
+        language: system
+        files: \.go$
+        pass_filenames: false
+
+      - id: go-test
+        name: go-test
+        entry: go test -race ./...
+        language: system
+        files: \.go$
+        pass_filenames: false
+
+      - id: commit-msg
+        name: commit-msg
+        description: Validate the conventional-commit subject.
+        entry: scripts/check-commit-msg.sh
+        language: system
+        stages: [commit-msg]
+        pass_filenames: true
+
+      - id: docs-gate
+        name: docs-gate
+        description: Run the documentation gate tests once the docscheck package exists.
+        entry: bash -c 'if [ -d internal/docscheck ]; then go test ./internal/docscheck/...; else echo "docscheck not present yet"; fi'
+        language: system
+        files: (\.md$|^docs/.*|^internal/docscheck/.*)
+        pass_filenames: false
+
+      - id: semgrep
+        name: semgrep
+        description: SAST with the project rules; skipped with a message when semgrep is missing.
+        entry: scripts/run-semgrep.sh
+        language: system
+        files: \.go$
+        pass_filenames: false

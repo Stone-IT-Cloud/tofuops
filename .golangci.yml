@@ -1,0 +1,98 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/Stone-IT-Cloud/tofuops
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - depguard
+    - dupl
+    - errcheck
+    - errorlint
+    - forbidigo
+    - funlen
+    - gocognit
+    - goconst
+    - gocyclo
+    - godox
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - nakedret
+    - prealloc
+    - revive
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+    - wastedassign
+  settings:
+    dupl:
+      threshold: 150
+    errcheck:
+      check-type-assertions: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^fmt\.Print(ln|f|v)?$
+          msg: write to the injected io.Writer instead of the process stdio
+    funlen:
+      lines: 70
+      statements: 45
+    gocognit:
+      min-complexity: 20
+    goconst:
+      min-occurrences: 3
+      # Test fixtures repeat literal expectations on purpose.
+      ignore-tests: true
+    gocyclo:
+      min-complexity: 12
+    godox:
+      keywords:
+        - TODO
+        - FIXME
+    govet:
+      enable:
+        - shadow
+    revive:
+      rules:
+        - name: exported
+        - name: error-strings
+        - name: context-as-argument
+        - name: package-comments
+    depguard:
+      rules:
+        aws-sdk-only-in-awsapi:
+          files:
+            - "!**/internal/awsapi/**"
+          deny:
+            - pkg: github.com/aws/aws-sdk-go-v2/service
+              desc: only internal/awsapi may import AWS SDK service clients
+  exclusions:
+    rules:
+      - path: (^|/)testdata/
+        linters:
+          - gosec
+      - path: ^cmd/
+        linters:
+          - forbidigo
+      - path: ^internal/cli/
+        linters:
+          - forbidigo
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  new: false

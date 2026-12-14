@@ -338,22 +338,113 @@ func TestCodeReviewWorkflowDiffsTheEventCommits(t *testing.T) {
 	})
 }
 
-// TestCICachesThePinnedGoTools pins the two caches that keep a run fast: the
-// module cache for the Go toolchain and the compiled tool binaries keyed by
-// their pinned versions, so a pull request never re-downloads golangci-lint's
-// module graph.
+// lintTestSteps returns the steps of the lint-test job keyed by name.
+func lintTestSteps(t *testing.T, doc map[string]any) map[string]map[string]any {
+	t.Helper()
+	job := childMap(t, childMap(t, doc, "jobs"), "lint-test")
+	steps := childList(t, job, "steps")
+	out := make(map[string]map[string]any, len(steps))
+	for _, raw := range steps {
+		step, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("step is not a mapping: %v", raw)
+		}
+		name, _ := step["name"].(string)
+		if name != "" {
+			out[name] = step
+		}
+	}
+	return out
+}
+
+// TestCICachesThePinnedGoTools pins the caches that keep a run fast and the
+// checks that make the restored binaries trustworthy.
 func TestCICachesThePinnedGoTools(t *testing.T) {
 	doc := loadYAML(t, ".github", "workflows", "ci.yml")
-	lint := jobText(t, doc, "lint-test")
+	steps := lintTestSteps(t, doc)
 
-	containsAll(t, lint, []string{
-		"actions/cache",
-		"tools-cache",
-		"~/go/bin/golangci-lint",
-		"~/go/bin/actionlint",
-		"go-tools-${{ runner.os }}-golangci-${{ env.GOLANGCI_LINT_VERSION }}-actionlint-${{ env.ACTIONLINT_VERSION }}",
-		"if: steps.tools-cache.outputs.cache-hit != 'true'",
-		"github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${{ env.GOLANGCI_LINT_VERSION }}",
-		"github.com/rhysd/actionlint/cmd/actionlint@${{ env.ACTIONLINT_VERSION }}",
+	cache := steps["Cache the Go tools"]
+	uses, _ := cache["uses"].(string)
+	if !strings.HasPrefix(uses, "actions/cache@") {
+		t.Fatalf("cache step uses %v, want actions/cache", cache["uses"])
+	}
+	with := childMap(t, cache, "with")
+	containsAll(t, childString(t, with, "key"),
+		[]string{"runner.os", "hashFiles('go.mod')", "GOLANGCI_LINT_VERSION", "ACTIONLINT_VERSION"})
+	containsAll(t, childString(t, with, "path"), []string{"~/go/bin/golangci-lint", "~/go/bin/actionlint"})
+
+	for name, tool := range map[string]string{
+		"Install golangci-lint": "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${{ env.GOLANGCI_LINT_VERSION }}",
+		"Install actionlint":    "github.com/rhysd/actionlint/cmd/actionlint@${{ env.ACTIONLINT_VERSION }}",
+	} {
+		step, ok := steps[name]
+		if !ok {
+			t.Fatalf("lint-test has no %q step", name)
+		}
+		if condition, _ := step["if"].(string); !strings.Contains(condition, "steps.tools-cache.outputs.cache-hit != 'true'") {
+			t.Errorf("%s: if = %v, want the cache-hit guard", name, step["if"])
+		}
+		if run, _ := step["run"].(string); !strings.Contains(run, "go install "+tool) {
+			t.Errorf("%s: run = %v, want go install %s", name, run, tool)
+		}
+	}
+
+	verify, ok := steps["Verify the restored Go tools"]
+	if !ok {
+		t.Fatal("lint-test has no step verifying the restored Go tools")
+	}
+	verifyRun, _ := verify["run"].(string)
+	containsAll(t, verifyRun, []string{
+		`golangci-lint" --version | grep -Fq "${GOLANGCI_LINT_VERSION#v}"`,
+		`actionlint" --version | grep -Fq "${ACTIONLINT_VERSION#v}"`,
 	})
+
+	lint, ok := steps["golangci-lint"]
+	if !ok {
+		t.Fatal("lint-test has no golangci-lint step")
+	}
+	if run, _ := lint["run"].(string); !strings.Contains(run, `golangci-lint" run`) {
+		t.Errorf("golangci-lint step run = %v, want the lint invocation", lint["run"])
+	}
+}
+
+// TestCIVerifiesToolsAfterBothInstalls keeps the verification step honest: on a
+// cache miss the binaries only exist after their install steps, so the check
+// must run after both of them.
+func TestCIVerifiesToolsAfterBothInstalls(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	steps := childList(t, childMap(t, childMap(t, doc, "jobs"), "lint-test"), "steps")
+
+	index := map[string]int{}
+	for i, raw := range steps {
+		step, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("step is not a mapping: %v", raw)
+		}
+		if name, ok := step["name"].(string); ok {
+			index[name] = i
+		}
+	}
+	verify, ok := index["Verify the restored Go tools"]
+	if !ok {
+		t.Fatal("lint-test has no verification step")
+	}
+	for _, install := range []string{"Install golangci-lint", "Install actionlint"} {
+		at, ok := index[install]
+		if !ok {
+			t.Fatalf("lint-test has no %q step", install)
+		}
+		if verify < at {
+			t.Errorf("verification runs at position %d, before %q at %d: a cache miss would find no binary", verify, install, at)
+		}
+	}
+	for _, use := range []string{"golangci-lint", "Lint the workflows"} {
+		at, ok := index[use]
+		if !ok {
+			t.Fatalf("lint-test has no %q step", use)
+		}
+		if at < verify {
+			t.Errorf("%q runs at position %d, before the verification at %d", use, at, verify)
+		}
+	}
 }

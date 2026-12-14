@@ -87,8 +87,7 @@ func TestReleaseWorkflowRunsAfterGreenCIRunOnMain(t *testing.T) {
 func TestReleaseWorkflowBumpsVersionsWithLabelOverrides(t *testing.T) {
 	containsAll(t, readFile(t, ".github", "workflows", "release.yml"), []string{
 		"scripts/next-release-version.sh",
-		"git tag -a",
-		"git push --quiet origin",
+		"scripts/publish-release-tag.sh",
 		"args: release --clean",
 	})
 	containsAll(t, readFile(t, "scripts", "next-release-version.sh"), []string{
@@ -325,8 +324,6 @@ func TestReleaseWorkflowBindsToTheVerifiedCommit(t *testing.T) {
 	containsAll(t, content, []string{
 		"ref: ${{ github.event.workflow_run.head_sha || github.sha }}",
 		"group: release-${{ github.event.workflow_run.head_sha || github.sha }}",
-		"for attempt in 1 2 3; do",
-		"git fetch --tags --quiet --force origin",
 		"steps.tag.outputs.skip != 'true'",
 	})
 }
@@ -452,12 +449,14 @@ func TestCIVerifiesToolsAfterBothInstalls(t *testing.T) {
 	}
 }
 
-// TestReleaseTagStepKeepsAuthAndReusesAPushedTag covers the two failure modes a
+// TestReleaseTagStepKeepsAuthAndDelegates covers the two failure modes a
 // release rerun hits: an unauthenticated version computation drops the PR
-// labels, and a tag pushed by a failed run must be reused instead of recreated.
-func TestReleaseTagStepKeepsAuthAndReusesAPushedTag(t *testing.T) {
+// labels, and the tag allocation has to be reusable when the tag already
+// exists. The allocation behaviour itself is covered by the script tests.
+func TestReleaseTagStepKeepsAuthAndDelegates(t *testing.T) {
 	doc := loadYAML(t, ".github", "workflows", "release.yml")
 	job := childMap(t, childMap(t, doc, "jobs"), "release")
+	tagStep := ""
 	for _, raw := range childList(t, job, "steps") {
 		step, ok := raw.(map[string]any)
 		if !ok {
@@ -474,11 +473,11 @@ func TestReleaseTagStepKeepsAuthAndReusesAPushedTag(t *testing.T) {
 		if token, _ := env["GH_TOKEN"].(string); !strings.Contains(token, "secrets.GITHUB_TOKEN") {
 			t.Errorf("%s: GH_TOKEN = %q, want the token so labels and release lookups work", name, token)
 		}
+		if name == "Create the annotated tag" {
+			tagStep, _ = step["run"].(string)
+		}
 	}
-
-	tag := jobText(t, doc, "release")
-	containsAll(t, tag, []string{
-		`git rev-parse -q --verify "refs/tags/$next^{commit}"`,
-		`[ "$existing" = "$HEAD_SHA" ]`,
-	})
+	if !strings.Contains(tagStep, "./scripts/publish-release-tag.sh") {
+		t.Errorf("tag step run = %q, want it to delegate to scripts/publish-release-tag.sh", tagStep)
+	}
 }

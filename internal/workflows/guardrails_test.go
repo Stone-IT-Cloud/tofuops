@@ -565,3 +565,124 @@ func TestNextReleaseVersionScriptSkipsACommitBehindTheLatestRelease(t *testing.T
 		t.Errorf("exit %d, output = %q; want skip=true and no version for a superseded commit", code, output)
 	}
 }
+
+// initRepoWithRemote builds a throwaway repository with a bare origin remote,
+// one tagged seed commit and the given commits on top.
+func initRepoWithRemote(t *testing.T, tags []string, subjects ...string) (dir, headSHA string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell scripts are exercised on Unix CI runners")
+	}
+	dir = initTempRepo(t, tags, subjects...)
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	gitRun(t, dir, "init", "--bare", "-q", remote)
+	gitRun(t, dir, "remote", "add", "origin", remote)
+	gitRun(t, dir, "push", "--quiet", "origin", "HEAD:refs/heads/main", "--tags")
+	return dir, strings.TrimSpace(gitOutput(t, dir, "rev-parse", "HEAD"))
+}
+
+func gitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput() //nolint:gosec // test helper: fixed git arguments.
+	if err != nil {
+		t.Fatalf("git %v: %v (%s)", args, err, out)
+	}
+	return string(out)
+}
+
+func runPublishTag(t *testing.T, dir, headSHA string) (int, string) {
+	t.Helper()
+	cmd := exec.Command("bash", repoPath("scripts", "publish-release-tag.sh")) //nolint:gosec // test helper runs a repository script.
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"HEAD_SHA="+headSHA,
+		"GITHUB_OUTPUT=",
+		"GITHUB_REPOSITORY=Stone-IT-Cloud/tofuops",
+		"TOFUOPS_LABELS=",
+		"TOFUOPS_RELEASE_EXISTS=false",
+	)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return 0, string(out)
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode(), string(out)
+	}
+	t.Fatalf("run publish-release-tag.sh: %v (%s)", err, out)
+	return 1, string(out)
+}
+
+func TestPublishReleaseTagScriptCreatesThenReusesTheTag(t *testing.T) {
+	dir, headSHA := initRepoWithRemote(t, []string{"v0.3.4"}, "fix: next")
+
+	code, first := runPublishTag(t, dir, headSHA)
+	if code != 0 || !strings.Contains(first, "version=v0.3.5") {
+		t.Fatalf("first run: exit %d, output = %q; want version=v0.3.5", code, first)
+	}
+
+	code, second := runPublishTag(t, dir, headSHA)
+	if code != 0 || !strings.Contains(second, "version=v0.3.5") {
+		t.Fatalf("rerun: exit %d, output = %q; want the pushed tag reused", code, second)
+	}
+	if !strings.Contains(second, "reusing tag v0.3.5") {
+		t.Errorf("rerun output = %q, want it to report the reuse", second)
+	}
+
+	tags := gitOutput(t, dir, "tag", "--list")
+	if strings.Count(tags, "v0.3.5") != 1 || strings.Contains(tags, "v0.3.6") {
+		t.Errorf("tags after the rerun = %q, want exactly one v0.3.5 and no new tag", tags)
+	}
+}
+
+// TestPublishReleaseTagScriptRetriesWhenTheFirstPushIsRejected simulates a
+// concurrent release that claims the tag between the fetch and the push: the
+// loop must recompute and publish on the next attempt.
+func TestPublishReleaseTagScriptRetriesWhenTheFirstPushIsRejected(t *testing.T) {
+	dir, headSHA := initRepoWithRemote(t, []string{"v0.3.4"}, "fix: next")
+	remote := strings.TrimSpace(gitOutput(t, dir, "remote", "get-url", "origin"))
+	hook := filepath.Join(remote, "hooks", "pre-receive")
+	marker := filepath.Join(t.TempDir(), "pushed")
+	writeTemp(t, hook, fmt.Sprintf("#!/usr/bin/env bash\nif [ -f %q ]; then exit 0; fi\ntouch %q\nexit 1\n", marker, marker))
+	if err := os.Chmod(hook, 0o755); err != nil { //nolint:gosec // the hook must be executable.
+		t.Fatalf("chmod hook: %v", err)
+	}
+
+	cmd := exec.Command("bash", repoPath("scripts", "publish-release-tag.sh")) //nolint:gosec // test helper runs a repository script.
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"HEAD_SHA="+headSHA,
+		"GITHUB_OUTPUT=",
+		"GITHUB_REPOSITORY=Stone-IT-Cloud/tofuops",
+		"TOFUOPS_LABELS=",
+		"TOFUOPS_RELEASE_EXISTS=false",
+		"TOFUOPS_RELEASE_ATTEMPTS=2",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("publish-release-tag.sh: %v (%s)", err, out)
+	}
+	if !strings.Contains(string(out), "version=v0.3.5") {
+		t.Errorf("output = %q, want version=v0.3.5 after the retry", out)
+	}
+	if !strings.Contains(gitOutput(t, dir, "ls-remote", "--tags", "origin"), "refs/tags/v0.3.5") {
+		t.Error("the retried push did not publish v0.3.5 to origin")
+	}
+}
+
+func TestPublishReleaseTagScriptFailsWhenTheTagBelongsToAnotherCommit(t *testing.T) {
+	dir, headSHA := initRepoWithRemote(t, []string{"v0.3.4"}, "fix: next")
+	parent := strings.TrimSpace(gitOutput(t, dir, "rev-parse", "HEAD~1"))
+	gitRun(t, dir, "tag", "-f", "v0.3.6", parent)
+	gitRun(t, dir, "push", "--quiet", "--force", "origin", "v0.3.6")
+
+	// v0.3.6 already belongs to the parent commit, so the next version above it
+	// is computed and published instead of reusing the existing tag.
+	code, output := runPublishTag(t, dir, headSHA)
+	if code != 0 || !strings.Contains(output, "version=v0.3.7") {
+		t.Fatalf("exit %d, output = %q; want version=v0.3.7", code, output)
+	}
+	if strings.Contains(output, "reusing tag") {
+		t.Errorf("output = %q; the script must never reuse a tag that points at another commit", output)
+	}
+}

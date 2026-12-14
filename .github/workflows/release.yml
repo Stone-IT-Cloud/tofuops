@@ -54,32 +54,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Concurrent green commits can pick the same next version, so the allocation is retried.
-          for attempt in 1 2 3; do
-            git fetch --tags --quiet --force origin
-            output=$(GITHUB_OUTPUT='' ./scripts/next-release-version.sh)
-            if [[ "$output" == *"skip=true"* ]]; then
-              echo "nothing to publish for $HEAD_SHA"
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            next=$(sed -n 's/^version=//p' <<<"$output")
-            # A tag already pointing at this commit is reused, so a rerun
-            # publishes the artifacts of a release whose tag was pushed.
-            if existing=$(git rev-parse -q --verify "refs/tags/$next^{commit}") && [ "$existing" = "$HEAD_SHA" ]; then
-              echo "reusing tag $next for $HEAD_SHA"
-              echo "version=$next" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            if git tag -a "$next" -m "Release $next" "$HEAD_SHA" 2>/dev/null && git push --quiet origin "$next"; then
-              echo "version=$next" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            git tag -d "$next" >/dev/null 2>&1 || true
-            echo "attempt $attempt: tag $next was taken by a concurrent release; recomputing"
-          done
-          echo "::error::could not allocate a release tag after 3 attempts"
-          exit 1
+          ./scripts/publish-release-tag.sh
       - name: Publish the release artifacts
         if: steps.tag.outputs.skip != 'true'
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0

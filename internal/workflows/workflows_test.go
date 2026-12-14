@@ -156,7 +156,7 @@ func TestCIWorkflowGatesPullRequestsWithoutSecrets(t *testing.T) {
 		t.Errorf("ci permissions.contents = %q, want read", perms["contents"])
 	}
 	assertSetEqual(t, jobNames(t, doc), []string{
-		"build-matrix", "changelog", "docs", "lint-test", "pre-commit", "sast", "workflow-lint",
+		"build-matrix", "lint-test", "pre-commit", "sast",
 	})
 	content := readFile(t, ".github", "workflows", "ci.yml")
 	containsNone(t, content, []string{"secrets.", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"})
@@ -174,6 +174,8 @@ func TestCILintTestJobRunsTheFullGate(t *testing.T) {
 		"v2.16.0",
 		"go-version-file: go.mod",
 		"actions/upload-artifact",
+		"actionlint",
+		"CHANGELOG.md",
 	})
 }
 
@@ -185,7 +187,35 @@ func TestCIPreCommitJobValidatesConfig(t *testing.T) {
 		"pre-commit validate-config",
 		"pre-commit run --all-files --show-diff-on-failure",
 		"pre-commit==",
+		"SKIP: go-fmt,go-build,go-vet,go-lint,go-test,docs-gate,semgrep",
 	})
+	containsNone(t, text, []string{"setup-go", "go test", "go build", "golangci-lint"})
+}
+
+// TestCIWorkflowRunsEachGateOnce keeps the pipeline honest: every gate has one
+// owner, so a pull request never pays for the same check twice.
+func TestCIWorkflowRunsEachGateOnce(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	owners := map[string]string{
+		"go build ./...": "lint-test",
+		"go vet ./...":   "lint-test",
+		"go test -race":  "lint-test",
+		"golangci-lint":  "lint-test",
+		"actionlint":     "lint-test",
+		"semgrep scan":   "sast",
+		"pre-commit run": "pre-commit",
+	}
+	for gate, owner := range owners {
+		var jobs []string
+		for _, name := range jobNames(t, doc) {
+			if strings.Contains(jobText(t, doc, name), gate) {
+				jobs = append(jobs, name)
+			}
+		}
+		if len(jobs) != 1 || jobs[0] != owner {
+			t.Errorf("gate %q runs in %v, want only in %q", gate, jobs, owner)
+		}
+	}
 }
 
 func TestCIBuildMatrixCoversSixTargets(t *testing.T) {
@@ -196,20 +226,6 @@ func TestCIBuildMatrixCoversSixTargets(t *testing.T) {
 	assertSetEqual(t, stringList(t, matrix, "goos"), []string{"linux", "darwin", "windows"})
 	assertSetEqual(t, stringList(t, matrix, "goarch"), []string{"amd64", "arm64"})
 	containsAll(t, jobText(t, doc, "build-matrix"), []string{"CGO_ENABLED", "GOOS", "GOARCH", "./cmd/tofuops"})
-}
-
-func TestCIWorkflowLintRunsActionlint(t *testing.T) {
-	doc := loadYAML(t, ".github", "workflows", "ci.yml")
-	text := jobText(t, doc, "workflow-lint")
-
-	containsAll(t, text, []string{"actionlint", ".github/workflows"})
-}
-
-func TestCIDocsJobSkipsWhileDocscheckIsAbsent(t *testing.T) {
-	doc := loadYAML(t, ".github", "workflows", "ci.yml")
-	text := jobText(t, doc, "docs")
-
-	containsAll(t, text, []string{"internal/docscheck", "go test ./internal/docscheck/..."})
 }
 
 func TestCISastJobRunsSemgrep(t *testing.T) {

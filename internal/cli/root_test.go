@@ -70,7 +70,7 @@ func TestNoArgumentsExitsTwo(t *testing.T) {
 }
 
 func TestCommandsReturnsSortedNames(t *testing.T) {
-	want := []string{"version"}
+	want := []string{"env", "version"}
 
 	if got := Commands(); !slices.Equal(got, want) {
 		t.Errorf("Commands() = %v, want %v", got, want)
@@ -232,5 +232,43 @@ func TestJSONFlagFollowsTheParsedValue(t *testing.T) {
 func TestDoubleDashHStillPrintsHelp(t *testing.T) {
 	if code, stdout, _ := runCLI(t, "version", "--h"); code != exitcode.OK || !strings.Contains(stdout, "Usage:") {
 		t.Errorf("version --h: exit %d, stdout %q; want the help text", code, stdout)
+	}
+}
+
+func TestEnvGroupListsItsSubcommands(t *testing.T) {
+	code, stdout, stderr := runCLI(t, "env", "--help")
+
+	if code != exitcode.OK {
+		t.Fatalf("exit %d, want 0 (stderr: %s)", code, stderr)
+	}
+	for _, want := range []string{"tofuops env <command>", "scaffold"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestEnvWithoutASubcommandExitsTwo(t *testing.T) {
+	code, stdout, stderr := runCLI(t, "env")
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit %d, want %d", code, exitcode.Usage)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if !strings.Contains(stderr, "needs a subcommand") {
+		t.Errorf("stderr = %q, want the missing-subcommand message", stderr)
+	}
+}
+
+func TestEnvUnknownSubcommandExitsTwo(t *testing.T) {
+	code, _, stderr := runCLI(t, "env", "destroy")
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit %d, want %d", code, exitcode.Usage)
+	}
+	if !strings.Contains(stderr, `unknown command "destroy"`) {
+		t.Errorf("stderr = %q, want the unknown subcommand", stderr)
 	}
 }

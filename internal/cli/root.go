@@ -18,7 +18,13 @@ import (
 	"github.com/Stone-IT-Cloud/tofuops/internal/exitcode"
 )
 
-const programName = "tofuops"
+const (
+	programName  = "tofuops"
+	helpFlagName = "help"
+	helpFlagLong = "--help"
+	helpFlagH    = "--h"
+	helpFlagS    = "-h"
+)
 
 // Command is one tofuops subcommand. Each command owns its own flag set.
 type Command struct {
@@ -26,6 +32,8 @@ type Command struct {
 	Name string
 	// Description is the one-line summary shown by help.
 	Description string
+	// Subcommands groups commands under this name, as "env scaffold" does.
+	Subcommands map[string]Command
 	// NewFlagSet returns a fresh flag set holding the command's flags.
 	NewFlagSet func() *flag.FlagSet
 	// Run executes the command. The returned error decides the exit code: an
@@ -40,6 +48,7 @@ type registry map[string]Command
 func commandRegistry() registry {
 	return registry{
 		"version": versionCommand(),
+		"env":     envCommand(),
 	}
 }
 
@@ -86,9 +95,12 @@ func (r registry) run(ctx context.Context, args []string, stdout, stderr io.Writ
 }
 
 func runCommand(ctx context.Context, cmd Command, args []string, stdout, stderr io.Writer) int {
+	if len(cmd.Subcommands) > 0 {
+		return runGroup(ctx, cmd, args, stdout, stderr)
+	}
 	fs := cmd.NewFlagSet()
-	if fs.Lookup("help") == nil {
-		fs.Bool("help", false, "print this help and exit")
+	if fs.Lookup(helpFlagName) == nil {
+		fs.Bool(helpFlagName, false, "print this help and exit")
 	}
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
@@ -101,7 +113,7 @@ func runCommand(ctx context.Context, cmd Command, args []string, stdout, stderr 
 		}
 		return exitcode.Usage
 	}
-	if boolFlag(fs, "help") {
+	if boolFlag(fs, helpFlagName) {
 		writeCommandHelp(stdout, cmd)
 		return exitcode.OK
 	}
@@ -110,6 +122,35 @@ func runCommand(ctx context.Context, cmd Command, args []string, stdout, stderr 
 		return reportError(stdout, stderr, boolFlag(fs, "json"), err)
 	}
 	return exitcode.OK
+}
+
+// runGroup dispatches the first argument to one of a command's subcommands.
+func runGroup(ctx context.Context, cmd Command, args []string, stdout, stderr io.Writer) int {
+	names := slices.Sorted(maps.Keys(cmd.Subcommands))
+	if len(args) == 0 {
+		writef(stderr, "%s %s needs a subcommand\n", programName, cmd.Name)
+		writeGroupUsage(stderr, cmd, names)
+		return exitcode.Usage
+	}
+	if name := args[0]; name == helpFlagS || name == helpFlagLong || name == helpFlagH {
+		writef(stdout, "%s %s: %s\n\n", programName, cmd.Name, cmd.Description)
+		writeGroupUsage(stdout, cmd, names)
+		return exitcode.OK
+	}
+	sub, ok := cmd.Subcommands[args[0]]
+	if !ok {
+		writef(stderr, "%s %s: unknown command %q\n", programName, cmd.Name, args[0])
+		writeGroupUsage(stderr, cmd, names)
+		return exitcode.Usage
+	}
+	return runCommand(ctx, sub, args[1:], stdout, stderr)
+}
+
+func writeGroupUsage(w io.Writer, cmd Command, names []string) {
+	writef(w, "Usage:\n  %s %s <command> [flags]\n\nCommands:\n", programName, cmd.Name)
+	for _, name := range names {
+		writef(w, "  %-*s  %s\n", len(cmd.Name), name, cmd.Subcommands[name].Description)
+	}
 }
 
 // reportError prints the failure unless it is a silent exit and returns the
@@ -139,8 +180,8 @@ func normalizeHelp(args []string) []string {
 			out = append(out, args[i:]...)
 			break
 		}
-		if arg == "-h" || arg == "--h" {
-			arg = "--help"
+		if arg == helpFlagS || arg == helpFlagH {
+			arg = helpFlagLong
 		}
 		out = append(out, arg)
 	}

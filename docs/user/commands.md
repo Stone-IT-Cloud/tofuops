@@ -49,3 +49,30 @@ JSON output:
 ```
 
 The three build fields are set at link time by goreleaser; a binary built from a working tree reports `dev`, `none` and `unknown`.
+
+## env scaffold
+
+Generate the `envs/<env>.tfvars` skeleton of one environment from the variables the OpenTofu repository declares, so a new environment starts from the real variable list and never from a copied secret.
+
+Flags:
+
+- `--env <name>` — environment to scaffold; required. With `--config` it must be one of the configured `envs`.
+- `--repo <path>` — path to the OpenTofu repository; defaults to the current directory.
+- `--config <path>` — path to `tofuops.yaml`. When given, the environment is validated against the configuration, `repo.tf_dir` and `repo.tfvars_dir` are honoured, and the `state_kms_key_arn` placeholder is added.
+- `--force` — overwrite an existing tfvars file; the previous content is kept in `<file>.bak`.
+- `--stdout` — print the rendered content and write nothing.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on success; 2 when `--env` is missing, the environment is not configured, the tfvars file already exists without `--force`, or the repository cannot be parsed.
+
+The rendered file always contains the header comment, `stack = "<env>"`, the `state_kms_key_arn` placeholder when `--config` is given, and a commented `# <name> = <default>` line for every non-sensitive variable that has a default. Sensitive variables are never written with a value: their names appear only in the JSON output under `skipped_sensitive`.
+
+```bash
+tofuops env scaffold --env dev --repo . --config tofuops.yaml --json
+```
+
+```json
+{"schema_version":1,"env":"dev","path":"tf/envs/dev.tfvars","written":true,"skipped_sensitive":["sentry_dsn"],"variables":["stack","state_kms_key_arn","lambda_memory_size"]}
+```
+
+Every run appends one audit record with `command: "env scaffold"`, because this is a local file operation rather than a cloud call.

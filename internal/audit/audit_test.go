@@ -69,6 +69,7 @@ func TestRecordCarriesOnlyTheDocumentedFields(t *testing.T) {
 		"ts": true, "tool": true, "command": true, "project": true, "account": true,
 		"region": true, "caller_arn": true, "env": true, "plan_sha256": true,
 		"state_version_before": true, "state_version_after": true, "bucket": true,
+		"store": true, "entry": true, "keys": true, "actions": true,
 		"result": true, "exit_code": true, "duration_ms": true,
 	}
 
@@ -103,8 +104,43 @@ func TestMinimalRecordKeepsTheRequiredFields(t *testing.T) {
 			t.Errorf("record is missing required field %q", key)
 		}
 	}
-	if _, ok := doc["bucket"]; ok {
-		t.Error("record emitted an empty bucket field; omitempty is missing")
+	for _, key := range []string{"bucket", "store", "entry", "keys", "actions"} {
+		if _, ok := doc[key]; ok {
+			t.Errorf("record emitted an empty %s field; omitempty is missing", key)
+		}
+	}
+}
+
+func TestRecordCarriesTheSecretMetadataWithoutValues(t *testing.T) {
+	rec := audit.Record{
+		TS:       "2026-01-02T15:04:05Z",
+		Tool:     "tofuops/dev",
+		Command:  "secrets add",
+		Env:      "dev",
+		Store:    "ssm",
+		Entry:    "/linia/tf/dev",
+		Keys:     []string{"GRAFANA_URL", "SENTRY_DSN"},
+		Actions:  []string{"added SENTRY_DSN", "unchanged GRAFANA_URL"},
+		Result:   "ok",
+		ExitCode: 0,
+	}
+
+	encoded, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatalf("marshal record: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(encoded, &doc); err != nil {
+		t.Fatalf("unmarshal record: %v", err)
+	}
+	if doc["store"] != "ssm" || doc["entry"] != "/linia/tf/dev" {
+		t.Errorf("store/entry = %v/%v, want ssm and /linia/tf/dev", doc["store"], doc["entry"])
+	}
+	for _, field := range []string{"keys", "actions"} {
+		items, ok := doc[field].([]any)
+		if !ok || len(items) != 2 {
+			t.Errorf("%s = %v, want two entries", field, doc[field])
+		}
 	}
 }
 

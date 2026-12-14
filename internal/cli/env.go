@@ -3,10 +3,12 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/Stone-IT-Cloud/tofuops/internal/config"
 	"github.com/Stone-IT-Cloud/tofuops/internal/exitcode"
 	"github.com/Stone-IT-Cloud/tofuops/internal/hclrepo"
+	"github.com/Stone-IT-Cloud/tofuops/internal/vault"
 )
 
 const (
@@ -43,8 +46,26 @@ type envScaffoldDocument struct {
 func envCommand() Command {
 	return Command{
 		Name:        "env",
-		Description: "work with environment tfvars files",
-		Subcommands: map[string]Command{"scaffold": envScaffoldCommand()},
+		Description: "work with environment tfvars files and secret-carrying child commands",
+		Subcommands: map[string]Command{
+			"scaffold": envScaffoldCommand(),
+			"exec":     envExecCommand(),
+		},
+	}
+}
+
+func envExecCommand() Command {
+	return Command{
+		Name:        "exec",
+		Description: "run a command with the TF_VAR_* environment of a secret payload",
+		NewFlagSet: func() *flag.FlagSet {
+			fs := flag.NewFlagSet("env exec", flag.ContinueOnError)
+			fs.String("env", "", "environment name (required)")
+			fs.String("config", "", "path to tofuops.yaml (required)")
+			fs.String("repo", ".", "path to the OpenTofu repository")
+			return fs
+		},
+		Run: runEnvExec,
 	}
 }
 
@@ -68,7 +89,7 @@ func envScaffoldCommand() Command {
 
 func runEnvScaffold(_ context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error {
 	env := strings.TrimSpace(flagString(fs, "env"))
-	if err := validateEnvName(env); err != nil {
+	if err := validateEnvName("env scaffold", env); err != nil {
 		return err
 	}
 	tfDir, tfvarsDir, err := scaffoldDirs(flagString(fs, "config"), env)
@@ -101,14 +122,102 @@ func runEnvScaffold(_ context.Context, fs *flag.FlagSet, stdout, _ io.Writer) er
 	return reportScaffold(stdout, fs, env, relPath, written, plan)
 }
 
-func validateEnvName(env string) error {
+func validateEnvName(command, env string) error {
 	if env == "" {
-		return exitcode.Usagef("env scaffold requires --env")
+		return exitcode.Usagef("%s requires --env", command)
 	}
 	if strings.ContainsAny(env, `/\`) || strings.Contains(env, "..") {
 		return exitcode.Usagef("environment %q must be a plain name", env)
 	}
 	return nil
+}
+
+func runEnvExec(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
+	writer, err := scaffoldAuditWriter()
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	meta, code, runErr := execWithSecrets(ctx, fs, stdout, stderr)
+	record := audit.Record{
+		TS:         time.Now().UTC().Format(time.RFC3339),
+		Tool:       "tofuops/" + version,
+		Command:    "env exec",
+		Env:        strings.TrimSpace(flagString(fs, "env")),
+		Store:      meta.store,
+		Entry:      meta.entry,
+		Result:     "ok",
+		ExitCode:   code,
+		DurationMS: time.Since(start).Milliseconds(),
+	}
+	if code != exitcode.OK {
+		record.Result = "error"
+	}
+	if appendErr := writer.Append(record); appendErr != nil && runErr == nil {
+		return appendErr
+	}
+	return runErr
+}
+
+// execWithSecrets loads the payload, builds the child environment with the
+// shared loader and runs the command with inherited stdio and working
+// directory. It returns the exit code the child produced.
+func execWithSecrets(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) (secretsAuditMeta, int, error) {
+	env := strings.TrimSpace(flagString(fs, "env"))
+	if err := validateEnvName("env exec", env); err != nil {
+		return secretsAuditMeta{}, exitcode.Usage, err
+	}
+	configPath := flagString(fs, "config")
+	if configPath == "" {
+		return secretsAuditMeta{}, exitcode.Usage, exitcode.Usagef("env exec requires --config")
+	}
+	argv := fs.Args()
+	if len(argv) == 0 {
+		return secretsAuditMeta{}, exitcode.Usage, exitcode.Usagef("env exec requires a command after --")
+	}
+	cfg, err := loadSecretsConfig(configPath, env)
+	if err != nil {
+		return secretsAuditMeta{}, exitCodeOf(err), err
+	}
+	store, err := openSecretStore(ctx, cfg)
+	if err != nil {
+		return secretsAuditMeta{}, exitCodeOf(err), err
+	}
+	meta := secretsAuditMeta{store: store.Kind(), entry: store.Entry(env)}
+	loader := vault.Loader{Store: store, Env: env}
+	childEnv, err := loader.ChildEnv(ctx, os.Environ())
+	if err != nil {
+		loaderErr := loaderError(store, env, err)
+		return meta, exitCodeOf(loaderErr), loaderErr
+	}
+	child := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // the operator supplies the command on purpose.
+	child.Env = childEnv
+	child.Stdin = os.Stdin
+	child.Stdout = stdout
+	child.Stderr = stderr
+	if err := child.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return meta, exitErr.ExitCode(), &exitcode.Error{Code: exitErr.ExitCode()}
+		}
+		return meta, exitcode.AWS, exitcode.AWSf("run %s: %v", argv[0], err)
+	}
+	return meta, exitcode.OK, nil
+}
+
+// loaderError translates the store failures a child environment can hit into
+// the operator-facing message. No payload value can appear in it.
+func loaderError(store vault.Store, env string, err error) error {
+	switch {
+	case errors.Is(err, vault.ErrReadForbidden):
+		return exitcode.Usagef("cannot read the secret payload of %s: %s; read permission is missing", store.Kind(), env)
+	case errors.Is(err, vault.ErrReadUnsupported):
+		return exitcode.Usagef("the %s store cannot be read back, so env exec needs a store that supports read (ssm or sm)", store.Kind())
+	case errors.Is(err, vault.ErrStoreNotFound):
+		return exitcode.Usagef("no secret payload exists at %s %s; run 'tofuops secrets add --env %s' first", store.Kind(), store.Entry(env), env)
+	default:
+		return err
+	}
 }
 
 // scaffoldDirs resolves the repository directories, validating the environment

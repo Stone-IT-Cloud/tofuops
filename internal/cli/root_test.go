@@ -70,7 +70,7 @@ func TestNoArgumentsExitsTwo(t *testing.T) {
 }
 
 func TestCommandsReturnsSortedNames(t *testing.T) {
-	want := []string{"env", "version"}
+	want := []string{"env", "secrets", "version"}
 
 	if got := Commands(); !slices.Equal(got, want) {
 		t.Errorf("Commands() = %v, want %v", got, want)
@@ -241,10 +241,34 @@ func TestEnvGroupListsItsSubcommands(t *testing.T) {
 	if code != exitcode.OK {
 		t.Fatalf("exit %d, want 0 (stderr: %s)", code, stderr)
 	}
-	for _, want := range []string{"tofuops env <command>", "scaffold"} {
+	for _, want := range []string{"tofuops env <command>", "scaffold", "exec"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
 		}
+	}
+}
+
+func TestSecretsGroupListsItsSubcommands(t *testing.T) {
+	code, stdout, stderr := runCLI(t, "secrets", "--help")
+
+	if code != exitcode.OK {
+		t.Fatalf("exit %d, want 0 (stderr: %s)", code, stderr)
+	}
+	for _, want := range []string{"tofuops secrets <command>", "add", "list"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestSecretsUnknownSubcommandExitsTwo(t *testing.T) {
+	code, _, stderr := runCLI(t, "secrets", "rotate")
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit %d, want %d", code, exitcode.Usage)
+	}
+	if !strings.Contains(stderr, `unknown command "rotate"`) {
+		t.Errorf("stderr = %q, want the unknown subcommand", stderr)
 	}
 }
 

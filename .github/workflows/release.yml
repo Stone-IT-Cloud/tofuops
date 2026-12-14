@@ -12,18 +12,27 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: release-main
+  # One group per commit: a pending release for one merge is never replaced by
+  # the release of another merge.
+  group: release-${{ github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
   release:
     name: tag and release
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # A release ships only from a green CI run triggered by a push of this
+    # repository: fork pull requests and dispatches of other events are ignored.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          # The commit whose CI run passed, never the moving tip of main.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           fetch-tags: true
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -41,7 +50,17 @@ jobs:
         if: steps.version.outputs.skip != 'true'
         env:
           NEXT_VERSION: ${{ steps.version.outputs.version }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
+          existing=$(git rev-parse -q --verify "refs/tags/$NEXT_VERSION^{commit}" || true)
+          if [ -n "$existing" ]; then
+            if [ "$existing" = "$HEAD_SHA" ]; then
+              echo "tag $NEXT_VERSION already points at $HEAD_SHA; nothing new to tag"
+              exit 0
+            fi
+            echo "::error::tag $NEXT_VERSION already points at $existing, not at $HEAD_SHA; rerun the release"
+            exit 1
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$NEXT_VERSION" -m "Release $NEXT_VERSION"

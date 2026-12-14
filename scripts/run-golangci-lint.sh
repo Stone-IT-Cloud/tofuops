@@ -11,7 +11,12 @@ if command -v go >/dev/null 2>&1; then
 fi
 
 if command -v golangci-lint >/dev/null 2>&1; then
-  exec golangci-lint run "$@"
+  installed=$(golangci-lint --version | awk '{print $4}' | sed 's/^v//')
+  if [ "$installed" = "$pinned_version" ]; then
+    exec golangci-lint run "$@"
+  fi
+  echo "installed golangci-lint $installed does not match the pinned $pinned_version; skipping local lint. CI runs the pinned version." >&2
+  exit 0
 fi
 
 echo "golangci-lint is unavailable (no go toolchain, no binary); skipping local lint. CI still runs it." >&2

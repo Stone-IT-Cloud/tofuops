@@ -42,7 +42,7 @@ tofuops --help           # list the available commands
 
 ## Documentation
 
-- User manual: [docs/user/commands.md](docs/user/commands.md)
+- User manual: [commands](docs/user/commands.md), [configuration](docs/user/configuration.md), [secrets](docs/user/secrets.md), [troubleshooting](docs/user/troubleshooting.md)
 - Developer guide: [architecture](docs/developer/architecture.md), [testing](docs/developer/testing.md), [releasing](docs/developer/releasing.md)
 - Working agreement for coding agents: [AGENTS.md](AGENTS.md)
 

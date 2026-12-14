@@ -1,0 +1,50 @@
+# Testing and local guardrails
+
+This guide shows how to run the local gates that every commit and every pull request must pass, so you can reproduce CI on your machine before pushing.
+
+## The gates
+
+| Gate | Command | Notes |
+|------|---------|-------|
+| Format | `gofmt -l .` | Lists files that need formatting; `scripts/gofmt-check.sh` fails on them. |
+| Build | `go build ./...` | |
+| Vet | `go vet ./...` | |
+| Lint | `golangci-lint run` | Thresholds live in `.golangci.yml`. `scripts/run-golangci-lint.sh` runs the version CI pins (v2.16.0) through `go run`. |
+| Tests | `go test -race ./...` | Development is TDD: the failing test comes first, the commit carries it. |
+| SAST | `TOFUOPS_SEMGREP_PACKS=1 ./scripts/run-semgrep.sh` | Project rules in `.semgrep/rules.yml` plus the `p/golang` and `p/secrets` packs. |
+| Workflows | `actionlint .github/workflows/*.yml` | Actionlint v1.7.12. |
+| Shortcuts | `make build`, `make test`, `make vet`, `make lint`, `make fmt-check`, `make sast`, `make check` | |
+
+## pre-commit
+
+Install the two hook types once per clone:
+
+```bash
+pre-commit install --hook-type pre-commit --hook-type commit-msg
+```
+
+After that, every commit runs the hooks in `.pre-commit-config.yaml`: `go-fmt`, `go-build`, `go-vet`, `go-lint`, `go-test`, `docs-gate`, `semgrep` and, on the commit message, `commit-msg`. Run them over the whole repository at any time:
+
+```bash
+pre-commit validate-config
+pre-commit run --all-files
+```
+
+Never bypass a hook with `git commit --no-verify`. Two hooks degrade gracefully instead of blocking first-time contributors: `go-lint` skips with a message when no Go toolchain is available, and `semgrep` skips with a message when the `semgrep` binary is missing. CI always installs both and never skips.
+
+## Tests and fakes
+
+- Tests never talk to real AWS. The in-memory fakes in `internal/awsapi/fakes` (issue #4 of the v0.1 epic) record every call in `Calls []string`, so a test can assert that `setup`, `check`, `import`, `secrets list`, `state list` and `lock status` issue no mutating AWS call.
+- `internal/workflows` keeps the guardrails honest: it parses the workflow files, `.goreleaser.yaml`, `.golangci.yml` and `.pre-commit-config.yaml`, and runs the repository scripts, so a loosened threshold or an unpinned action fails a test instead of passing review.
+- Tests run on Linux in CI. Windows and macOS are compile-only in the build matrix, so tests that need a shell script skip on Windows.
+- `TOFUOPS_INTEGRATION=1` may enable an integration suite in later issues; it never runs in CI.
+
+## Gemini code review
+
+`.github/workflows/code-review.yml` comments a Gemini review on every pull request of this repository. The action is pinned by commit SHA with the tag in a trailing comment:
+
+```yaml
+uses: Stone-IT-Cloud/gemini-code-review-action@21ce99c4b5bbf57487f81ebebaaaaffeb36b05d4 # v1.8.1
+```
+
+The SHA pin is deliberate: a tag can be moved, a commit cannot, so the review that runs on a pull request is exactly the code that was reviewed when the pin was written. Bump the pin and its `# vX.Y.Z` comment together, and update the repository secret `GEMINI_API_KEY` when the action needs it. Fork pull requests receive no repository secrets, so the job is skipped there. The model comes from `GEMINI_MODEL` (`gemini-3.8-flash`).

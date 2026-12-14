@@ -37,6 +37,7 @@ func TestTranslateErrorMapsKnownCodesToSentinels(t *testing.T) {
 		{"s3 no such tag set", &smithy.GenericAPIError{Code: "NoSuchTagSet", Message: "The TagSet does not exist"}, ErrNotFound},
 		{"s3 no lifecycle", &smithy.GenericAPIError{Code: "NoSuchLifecycleConfiguration", Message: "no lifecycle"}, ErrNotFound},
 		{"s3 no public access block", &smithy.GenericAPIError{Code: "NoSuchPublicAccessBlockConfiguration", Message: "none"}, ErrNotFound},
+		{"s3 no bucket policy", &smithy.GenericAPIError{Code: "NoSuchBucketPolicy", Message: "The bucket policy does not exist"}, ErrNotFound},
 		{"s3 no ownership controls", &smithy.GenericAPIError{Code: "OwnershipControlsNotFoundError", Message: "none"}, ErrNotFound},
 		{"s3 no encryption", &smithy.GenericAPIError{Code: "ServerSideEncryptionConfigurationNotFoundError", Message: "none"}, ErrNotFound},
 		{"s3 access denied", &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied"}, ErrAccessDenied},

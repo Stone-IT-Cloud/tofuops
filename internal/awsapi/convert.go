@@ -33,6 +33,7 @@ var sentinelCodes = map[string]error{
 	"NoSuchTagSet":                         ErrNotFound,
 	"NoSuchLifecycleConfiguration":         ErrNotFound,
 	"NoSuchPublicAccessBlockConfiguration": ErrNotFound,
+	"NoSuchBucketPolicy":                   ErrNotFound,
 	"ServerSideEncryptionConfigurationNotFoundError": ErrNotFound,
 	"OwnershipControlsNotFoundError":                 ErrNotFound,
 	"NoSuchEntity":                                   ErrNotFound,

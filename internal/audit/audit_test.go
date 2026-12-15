@@ -1,7 +1,9 @@
 package audit_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -263,6 +265,88 @@ func TestResolvePathPrecedence(t *testing.T) {
 	got := audit.ResolvePath()
 	if !strings.HasSuffix(got, filepath.Join("tofuops", "audit.jsonl")) {
 		t.Errorf("ResolvePath fallback = %q, want it to end in tofuops/audit.jsonl", got)
+	}
+}
+
+func TestResolvePathKeepsTheStreamMarker(t *testing.T) {
+	t.Setenv(audit.EnvAuditLog, "-")
+
+	if got := audit.ResolvePath(); got != "-" {
+		t.Errorf("ResolvePath() = %q, want -", got)
+	}
+}
+
+func TestNewStreamWriterEmitsValidJSONLAndProbesWithoutFilesystem(t *testing.T) {
+	var buf bytes.Buffer
+	w := audit.NewStreamWriter(&buf)
+
+	if err := w.Probe(); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := w.Append(sampleRecord()); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+	}
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("stream emitted %d lines, want 2", len(lines))
+	}
+	for i, line := range lines {
+		var rec audit.Record
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line %d is not JSON: %v (%q)", i+1, err, line)
+		}
+		if rec.Command != "setup" || rec.ExitCode != 0 {
+			t.Errorf("line %d record = %+v, want the sample setup record", i+1, rec)
+		}
+	}
+}
+
+func TestNewWriterWithDashStreamsToStdoutAndProbesWithoutFilesystem(t *testing.T) {
+	oldStdout := os.Stdout
+	r, pipeWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stdout = pipeWriter
+	t.Cleanup(func() {
+		os.Stdout = oldStdout
+		_ = r.Close()
+	})
+	missingDir := filepath.Join(t.TempDir(), "should-not-exist")
+	t.Setenv("XDG_STATE_HOME", missingDir)
+	t.Setenv(audit.EnvAuditLog, "-")
+
+	w, err := audit.NewWriter("")
+	if err != nil {
+		t.Fatalf("NewWriter: %v", err)
+	}
+	if w.Path != "-" {
+		t.Errorf("Path = %q, want -", w.Path)
+	}
+	if probeErr := w.Probe(); probeErr != nil {
+		t.Fatalf("Probe: %v", probeErr)
+	}
+	if _, statErr := os.Stat(missingDir); !os.IsNotExist(statErr) {
+		t.Errorf("Probe touched the filesystem: stat error = %v", statErr)
+	}
+	if appendErr := w.Append(sampleRecord()); appendErr != nil {
+		t.Fatalf("Append: %v", appendErr)
+	}
+	if closeErr := pipeWriter.Close(); closeErr != nil {
+		t.Fatalf("close pipe: %v", closeErr)
+	}
+	data, readErr := io.ReadAll(r)
+	if readErr != nil {
+		t.Fatalf("read pipe: %v", readErr)
+	}
+	var rec audit.Record
+	if unmarshalErr := json.Unmarshal(bytes.TrimSpace(data), &rec); unmarshalErr != nil {
+		t.Fatalf("stdout is not one JSONL record: %v (%q)", unmarshalErr, data)
+	}
+	if rec.Command != "setup" {
+		t.Errorf("record command = %q, want setup", rec.Command)
 	}
 }
 

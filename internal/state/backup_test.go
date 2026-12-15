@@ -57,9 +57,12 @@ func TestBackupStateWritesStateManifestAndLatestPointer(t *testing.T) {
 	body := []byte(`{"version":4,"serial":1}`)
 	meta := bucket.SeedObject(testBucket, testKey, body)
 
-	manifest, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject)
+	manifest, pruned, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject, state.DefaultRetention())
 	if err != nil {
 		t.Fatalf("BackupState: %v", err)
+	}
+	if pruned != 0 {
+		t.Errorf("pruned = %d, want 0 on an empty backup directory", pruned)
 	}
 	assertBackupManifest(t, manifest, meta, body)
 	assertBackupFiles(t, manifest, body)
@@ -124,7 +127,7 @@ func TestBackupStateDefaultsToTheProjectBackupDirectory(t *testing.T) {
 	bucket := seededBucket(t)
 	bucket.SeedObject(testBucket, testKey, []byte("state"))
 
-	manifest, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject)
+	manifest, _, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject, state.DefaultRetention())
 	if err != nil {
 		t.Fatalf("BackupState: %v", err)
 	}
@@ -140,7 +143,7 @@ func TestBackupStateEmptyBodyFailsWithoutWritingFiles(t *testing.T) {
 	bucket := seededBucket(t)
 	bucket.SeedObject(testBucket, testKey, []byte{})
 
-	_, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject)
+	_, _, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject, state.DefaultRetention())
 
 	requireExitCode(t, err, exitcode.AWS)
 	if err.Error() != "state object "+testKey+" is empty" {
@@ -157,7 +160,7 @@ func TestBackupStateReadFailureFailsClosed(t *testing.T) {
 	bucket := seededBucket(t)
 	bucket.SetError("GetObject", awsapi.ErrAccessDenied)
 
-	_, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject)
+	_, _, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject, state.DefaultRetention())
 
 	requireExitCode(t, err, exitcode.AWS)
 	if _, statErr := os.Stat(filepath.Join(backupRoot, "dev")); !errors.Is(statErr, os.ErrNotExist) {
@@ -174,7 +177,7 @@ func TestBackupStateUnwritableDirectoryFails(t *testing.T) {
 	bucket := seededBucket(t)
 	bucket.SeedObject(testBucket, testKey, []byte("state"))
 
-	_, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject)
+	_, _, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject, state.DefaultRetention())
 
 	requireExitCode(t, err, exitcode.AWS)
 }
@@ -184,7 +187,7 @@ func TestBackupStateUpdatesLatestPointerOnEachRun(t *testing.T) {
 	t.Setenv(state.EnvBackupDir, backupRoot)
 	bucket := seededBucket(t)
 	firstMeta := bucket.SeedObject(testBucket, testKey, []byte("first"))
-	first, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject)
+	first, _, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject, state.DefaultRetention())
 	if err != nil {
 		t.Fatalf("first BackupState: %v", err)
 	}
@@ -193,7 +196,7 @@ func TestBackupStateUpdatesLatestPointerOnEachRun(t *testing.T) {
 		t.Fatal("the fake produced the same version twice")
 	}
 
-	second, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject)
+	second, _, err := state.BackupState(context.Background(), bucket, testBucket, testKey, "dev", testProject, state.DefaultRetention())
 	if err != nil {
 		t.Fatalf("second BackupState: %v", err)
 	}

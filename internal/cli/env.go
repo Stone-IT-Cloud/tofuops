@@ -87,7 +87,7 @@ func envScaffoldCommand() Command {
 	}
 }
 
-func runEnvScaffold(_ context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error {
+func runEnvScaffold(_ context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
 	env := strings.TrimSpace(flagString(fs, "env"))
 	if err := validateEnvName("env scaffold", env); err != nil {
 		return err
@@ -101,7 +101,7 @@ func runEnvScaffold(_ context.Context, fs *flag.FlagSet, stdout, _ io.Writer) er
 	if err != nil {
 		return err
 	}
-	writer, err := scaffoldAuditWriter()
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func validateEnvName(command, env string) error {
 }
 
 func runEnvExec(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -236,12 +236,24 @@ func scaffoldDirs(configPath, env string) (string, string, error) {
 	return cfg.Repo.TFDir, cfg.Repo.TFVarsDir, nil
 }
 
-// scaffoldAuditWriter resolves and probes the audit log before any file is
+// commandAuditWriter resolves and probes the audit sink before any file is
 // written, so an unwritable log stops the command before it mutates anything.
-func scaffoldAuditWriter() (*audit.Writer, error) {
-	writer, err := audit.NewWriter("")
-	if err != nil {
-		return nil, err
+// When TOFUOPS_AUDIT_LOG is "-", records stream to stdout, or to stderr under
+// --json so stdout stays exactly one JSON document.
+func commandAuditWriter(fs *flag.FlagSet, stdout, stderr io.Writer) (*audit.Writer, error) {
+	var writer *audit.Writer
+	if audit.ResolvePath() == audit.StreamPath {
+		sink := stdout
+		if boolFlag(fs, "json") {
+			sink = stderr
+		}
+		writer = audit.NewStreamWriter(sink)
+	} else {
+		var err error
+		writer, err = audit.NewWriter("")
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := writer.Probe(); err != nil {
 		return nil, err

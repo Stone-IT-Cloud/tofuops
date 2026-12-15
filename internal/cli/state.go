@@ -51,6 +51,7 @@ type stateBackupDocument struct {
 	SHA256        string `json:"sha256"`
 	Size          int64  `json:"size"`
 	Path          string `json:"path"`
+	Pruned        int    `json:"pruned"`
 }
 
 // stateListVersion is one version entry of "state list --json".
@@ -139,8 +140,8 @@ func stateRestoreCommand() Command {
 	}
 }
 
-func runStateBackup(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+func runStateBackup(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -150,8 +151,8 @@ func runStateBackup(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) 
 	return finishStateAudit(writer, record, start, runErr)
 }
 
-func runStateList(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+func runStateList(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -162,7 +163,7 @@ func runStateList(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) er
 }
 
 func runStateRestore(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -184,11 +185,12 @@ func executeStateBackup(ctx context.Context, fs *flag.FlagSet, stdout io.Writer,
 	if err != nil {
 		return err
 	}
-	manifest, err := state.BackupState(ctx, api, cfg.Bucket(), cfg.StateKey(env), env, cfg.Project)
+	retention := state.Retention{KeepLast: cfg.Backups.KeepLast, MaxAgeDays: cfg.Backups.MaxAgeDays}
+	manifest, pruned, err := state.BackupState(ctx, api, cfg.Bucket(), cfg.StateKey(env), env, cfg.Project, retention)
 	if err != nil {
 		return err
 	}
-	return reportStateBackup(stdout, fs, env, manifest)
+	return reportStateBackup(stdout, fs, env, manifest, pruned)
 }
 
 // executeStateList lists the state versions and prints the report.
@@ -307,7 +309,7 @@ func approvalWriter(fs *flag.FlagSet, stdout, stderr io.Writer, interactive bool
 }
 
 // reportStateBackup prints the text line or the single JSON document.
-func reportStateBackup(stdout io.Writer, fs *flag.FlagSet, env string, manifest state.Manifest) error {
+func reportStateBackup(stdout io.Writer, fs *flag.FlagSet, env string, manifest state.Manifest, pruned int) error {
 	if boolFlag(fs, "json") {
 		doc := stateBackupDocument{
 			SchemaVersion: 1,
@@ -318,6 +320,7 @@ func reportStateBackup(stdout io.Writer, fs *flag.FlagSet, env string, manifest 
 			SHA256:        manifest.SHA256,
 			Size:          manifest.Size,
 			Path:          manifest.Path,
+			Pruned:        pruned,
 		}
 		if err := json.NewEncoder(stdout).Encode(doc); err != nil {
 			return exitcode.AWSf("write the state backup document: %v", err)
@@ -325,6 +328,7 @@ func reportStateBackup(stdout io.Writer, fs *flag.FlagSet, env string, manifest 
 		return nil
 	}
 	writef(stdout, "backup %s version=%s sha256=%s size=%d\n", manifest.Path, manifest.VersionID, manifest.SHA256, manifest.Size)
+	writef(stdout, "pruned %d backups\n", pruned)
 	return nil
 }
 

@@ -27,7 +27,7 @@ This manual lists every `tofuops` command, its flags, its exit codes and the JSO
 | `TOFUOPS_ENV` | `run plan`, `run apply` | unset | Environment name used when `--env` is omitted; `--env` always wins. It must be one of the configured `envs`. |
 | `TOFU_TFVARS_FILE` | `run plan`, `run apply` | unset | Mandatory repository tfvars file `tf/envs/<env>.tfvars`; never defaulted. |
 | `TOFUOPS_ALLOW_DESTROY` | `state restore`, `lock release`, `teardown`, destructive `run apply` | unset | Set to `1` to approve a destructive run in a non-interactive shell, together with a matching `--confirm=<resource>`. |
-| `TOFUOPS_AUDIT_LOG` | every command that records an audit entry | `$XDG_STATE_HOME/tofuops/audit.jsonl`, else `~/.local/state/tofuops/audit.jsonl` (`%LOCALAPPDATA%\tofuops\audit.jsonl` on Windows) | Path of the append-only JSONL audit log. |
+| `TOFUOPS_AUDIT_LOG` | every command that records an audit entry | `$XDG_STATE_HOME/tofuops/audit.jsonl`, else `~/.local/state/tofuops/audit.jsonl` (`%LOCALAPPDATA%\tofuops\audit.jsonl` on Windows) | Path of the append-only JSONL audit log. When set to `-`, one JSON object per line streams to stdout, or to stderr when the command runs with `--json` so stdout stays exactly one JSON document; the stream sink needs no filesystem access. |
 | `TOFUOPS_BACKUP_DIR` | `state backup`, `state restore`, `lock release`, `teardown`, `run apply` | `.tofuops/backups/<project>` under the working directory | Root directory of state, restore, lock and teardown backups. |
 | `GITHUB_TOKEN` | `secrets add`, `secrets list` with `secrets.kind: github` | unset | GitHub token authenticated with `secrets: write` on the repository. |
 | `GH_TOKEN` | `secrets add`, `secrets list` with `secrets.kind: github` | unset | Fallback token used when `GITHUB_TOKEN` is unset. |
@@ -342,7 +342,7 @@ Exit codes: 0 when the plan succeeded with no destroy or replace; 3 when the pla
 
 `run plan` loads the configuration, runs the guard (environment → passthrough flags → tfvars file → backend lock mode → state object existence), builds the child environment from the secret loader, checks `tofu version -json` against `repo.min_tofu_version`, selects the workspace with `tofu workspace select <env>` (it never creates one), runs `tofu plan -input=false -lock=false -var-file=<tfvars> -out=<plan>` and reads the saved plan back with `tofu show -json`. The plan file is `<repo>/.tofuops/plans/tfplan.<env>.<unix>` in a directory created with mode 0700. The child environment carries `TF_WORKSPACE=<env>`, `TF_IN_AUTOMATION=1`, `TF_INPUT=0`, the `TF_VAR_*` of the secret payload and the `--extra-var` values; every inherited `TF_VAR_*` is dropped.
 
-Every run appends one audit record with `command: "run plan"`, the environment, the project, the bucket, the region, the plan file SHA-256 (`plan_sha256`), the result (`ok` for a completed plan, including one that exits 3, and `error` otherwise), the exit code and the duration. `run apply` accepts only a plan whose hash such a record holds.
+Every run appends one audit record with `command: "run plan"`, the environment, the project, the bucket, the region, the plan file SHA-256 (`plan_sha256`), the result (`ok` for a completed plan, including one that exits 3, and `error` otherwise), the exit code and the duration. When `TOFUOPS_AUDIT_LOG=-`, every successful plan — including a destructive plan that exits 3 — also writes a digest sidecar next to the plan file at `<plan>.sha256.json` with mode 0600 holding `{"env":"<env>","plan_sha256":"<hex>"}`; with a file audit log no sidecar is written and the audit record stays the authority for `run apply`.
 
 Text output:
 
@@ -382,11 +382,11 @@ Flags:
 - `--json` — emit one JSON document instead of text.
 - `run apply` takes no tofu arguments after `--`: any positional argument exits 2.
 
-Exit codes: 0 when the plan was applied; 3 when the plan destroys or replaces resources and `--expect-destroy` is missing; 2 when `--plan` is missing, unreadable or not a regular file, the guard refuses the invocation, the plan SHA-256 does not match any recorded `run plan` of the environment, or the approval gate refuses a destructive apply; 4 on a tofu execution or AWS/IO error, including a failed pre-apply backup.
+Exit codes: 0 when the plan was applied; 3 when the plan destroys or replaces resources and `--expect-destroy` is missing; 2 when `--plan` is missing, unreadable or not a regular file, the guard refuses the invocation, the plan SHA-256 does not match any recorded `run plan` of the environment (or, with `TOFUOPS_AUDIT_LOG=-`, its digest sidecar is missing, unparsable, names another environment or records another hash), or the approval gate refuses a destructive apply; 4 on a tofu execution or AWS/IO error, including a failed pre-apply backup.
 
-`run apply` never plans: it applies only the saved plan file. The flow is guard → `--plan` is a regular file → SHA-256 of the plan → look in the last 200 audit records for a `run plan` record with the same environment, the same `plan_sha256` and `result: ok` → `tofu show -json` summary → destroy gate → approval (`TOFUOPS_ALLOW_DESTROY=1` plus `--confirm=<env>` in a non-interactive shell, or a typed `<env>` at a TTY) → `state backup` → `tofu version -json` → `tofu workspace select <env>` → `tofu apply -input=false <plan>` → read the state version → delete the plan file. The apply argv carries no `-var-file` and no `-auto-approve`; it always passes `-input=false` and the exact plan path.
+`run apply` never plans: it applies only the saved plan file. The flow is guard → `--plan` is a regular file → SHA-256 of the plan → verify the plan against its authority: with a file audit log, look in the last 200 audit records for a `run plan` record with the same environment, the same `plan_sha256` and `result: ok`; with `TOFUOPS_AUDIT_LOG=-`, read `<plan>.sha256.json` and require the same environment and the exact `plan_sha256` — a missing, mismatched or unparsable sidecar exits 2 telling the operator to re-run `tofuops run plan` → `tofu show -json` summary → destroy gate → approval (`TOFUOPS_ALLOW_DESTROY=1` plus `--confirm=<env>` in a non-interactive shell, or a typed `<env>` at a TTY) → `state backup` → `tofu version -json` → `tofu workspace select <env>` → `tofu apply -input=false <plan>` → read the state version → delete the plan file. The apply argv carries no `-var-file` and no `-auto-approve`; it always passes `-input=false` and the exact plan path.
 
-The pre-apply backup writes the `.tfstate` copy, its `.json` manifest and `latest.json` under `$TOFUOPS_BACKUP_DIR/<env>/` (or `.tofuops/backups/<project>/<env>/`), so a failed backup exits 4 before any `tofu` invocation. On success the plan file is deleted after `state_version_after` is recorded; on any failure the plan file is kept for inspection. The audit record carries `command: "run apply"`, the environment, the project, the bucket, the region, `plan_sha256`, `state_version_before`, `state_version_after`, the result, the exit code and the duration.
+The pre-apply backup writes the `.tfstate` copy, its `.json` manifest and `latest.json` under `$TOFUOPS_BACKUP_DIR/<env>/` (or `.tofuops/backups/<project>/<env>/`) and prunes old backup pairs under the configured `backups` retention bounds, so a failed backup exits 4 before any `tofu` invocation. The digest sidecar, when used, stays next to the plan file it describes; with `TOFUOPS_AUDIT_LOG=-` the plan and its sidecar must travel together for `run apply` to verify them. On success the plan file is deleted after `state_version_after` is recorded; on any failure the plan file is kept for inspection. The audit record carries `command: "run apply"`, the environment, the project, the bucket, the region, `plan_sha256`, `state_version_before`, `state_version_after`, the result, the exit code and the duration.
 
 Text output:
 
@@ -488,18 +488,19 @@ Flags:
 
 Exit codes: 0 on success; 2 when `--env` is missing, the configuration is invalid or the environment is not configured; 4 when the state read fails, the body is empty (`state object <key> is empty`) or a backup file cannot be written.
 
-`state backup` downloads the newest version of `s3://<bucket>/<prefix>/<env>/<key>`, computes its SHA-256 and size, and writes `<backupDir>/<env>/<timestamp>-<versionID>.tfstate`, the matching `.json` manifest and `<backupDir>/<env>/latest.json`. `backupDir` is `$TOFUOPS_BACKUP_DIR` when set, otherwise `.tofuops/backups/<project>` relative to the current working directory. Backup directories are created with mode 0700 and files with mode 0600. The command issues no mutating AWS call. Each run appends one audit record with `command: "state backup"`, the environment, the bucket, the result and the exit code.
+`state backup` downloads the newest version of `s3://<bucket>/<prefix>/<env>/<key>`, computes its SHA-256 and size, and writes `<backupDir>/<env>/<timestamp>-<versionID>.tfstate`, the matching `.json` manifest and `<backupDir>/<env>/latest.json`. `backupDir` is `$TOFUOPS_BACKUP_DIR` when set, otherwise `.tofuops/backups/<project>` relative to the current working directory. Backup directories are created with mode 0700 and files with mode 0600. After a successful write it prunes old backup pairs under the configured `backups.keep_last` (default 20) and `backups.max_age_days` (default 30) bounds, never deletes the file just written and never touches `locks/`, `latest.json`, `index.json`, teardown directories or files outside the backup naming pattern; it prints `pruned N backups` and reports `pruned: N` in JSON. The command issues no mutating AWS call. Each run appends one audit record with `command: "state backup"`, the environment, the bucket, the result and the exit code.
 
 Text output:
 
 ```
 backup .tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate version=v1 sha256=<hex> size=1234
+pruned 0 backups
 ```
 
 JSON output:
 
 ```json
-{"schema_version":1,"env":"dev","bucket":"linia-tfstate-454334563305","key":"tofuops/dev/terraform.tfstate","version_id":"v1","sha256":"<hex>","size":1234,"path":".tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate"}
+{"schema_version":1,"env":"dev","bucket":"linia-tfstate-454334563305","key":"tofuops/dev/terraform.tfstate","version_id":"v1","sha256":"<hex>","size":1234,"path":".tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate","pruned":0}
 ```
 
 ## state list

@@ -157,6 +157,10 @@ var catalog = []Check{
 		"managed roles carry inline or attached policies that `tofuops` does not manage",
 		"remove or detach the foreign policy manually; `tofuops` never detaches it", ScopeAlways, checkForeignPolicies),
 
+	newCheck("IAM-001", SeverityFail, "caller holds the bootstrap permissions",
+		"`iam:SimulatePrincipalPolicy` reports one or more missing actions required by `tofuops setup` (or the caller cannot simulate, which warns)",
+		bootstrapRemediation, ScopeAlways, checkBootstrapPermissions),
+
 	newCheck("SEC-001", SeverityFail, "secret source is reachable",
 		"secret source unreachable (per `secrets.kind`; `none` skips)",
 		"fix the credentials or store configuration and run `tofuops setup`", ScopeSecrets, checkSecretReachable),

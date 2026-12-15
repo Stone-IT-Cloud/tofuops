@@ -21,6 +21,7 @@ type FakeIAM struct {
 	roles            map[string]*fakeRole
 	policies         map[string]string
 	instanceProfiles []string
+	simulation       map[string]bool
 }
 
 // fakeRole is the stored state of one role.
@@ -46,6 +47,22 @@ func (f *FakeIAM) SeedRole(role awsapi.Role) {
 func (f *FakeIAM) SeedManagedPolicy(policyARN, document string) {
 	f.ensure()
 	f.policies[policyARN] = document
+}
+
+// AllowActions seeds actions SimulatePrincipalPolicy reports as allowed.
+func (f *FakeIAM) AllowActions(actions ...string) {
+	f.ensure()
+	for _, action := range actions {
+		f.simulation[action] = true
+	}
+}
+
+// DenyActions seeds actions SimulatePrincipalPolicy reports as denied.
+func (f *FakeIAM) DenyActions(actions ...string) {
+	f.ensure()
+	for _, action := range actions {
+		f.simulation[action] = false
+	}
 }
 
 // GetOpenIDConnectProvider returns the provider registered under an ARN.
@@ -245,6 +262,29 @@ func (f *FakeIAM) GetPolicyVersion(ctx context.Context, policyARN string) (strin
 	return document, nil
 }
 
+// SimulatePrincipalPolicy returns one simulated decision per action. An action
+// without a seeded decision is allowed, so a test seeds only the denied ones.
+func (f *FakeIAM) SimulatePrincipalPolicy(ctx context.Context, policySourceARN string, actions []string) ([]awsapi.SimulationResult, error) {
+	f.Record("SimulatePrincipalPolicy", policySourceARN)
+	if err := f.injected("SimulatePrincipalPolicy"); err != nil {
+		return nil, err
+	}
+	f.ensure()
+	results := make([]awsapi.SimulationResult, 0, len(actions))
+	for _, action := range actions {
+		allowed, seeded := f.simulation[action]
+		if !seeded {
+			allowed = true
+		}
+		decision := "implicitDeny"
+		if allowed {
+			decision = "allowed"
+		}
+		results = append(results, awsapi.SimulationResult{Action: action, Allowed: allowed, Decision: decision})
+	}
+	return results, nil
+}
+
 // ensure initialises the maps of a zero-value fake.
 func (f *FakeIAM) ensure() {
 	if f.providers == nil {
@@ -255,6 +295,9 @@ func (f *FakeIAM) ensure() {
 	}
 	if f.policies == nil {
 		f.policies = map[string]string{}
+	}
+	if f.simulation == nil {
+		f.simulation = map[string]bool{}
 	}
 }
 

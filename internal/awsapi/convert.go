@@ -393,6 +393,15 @@ func openIDProviderFromSDK(providerARN string, url *string, clientIDs, thumbprin
 	}
 }
 
+// simulationResultFromSDK folds one IAM policy evaluation into the value type.
+func simulationResultFromSDK(result iamtypes.EvaluationResult) SimulationResult {
+	return SimulationResult{
+		Action:   aws.ToString(result.EvalActionName),
+		Allowed:  result.EvalDecision == iamtypes.PolicyEvaluationDecisionTypeAllowed,
+		Decision: string(result.EvalDecision),
+	}
+}
+
 // tableFromSDK folds a DynamoDB table description into the value type.
 func tableFromSDK(description *dynamotypes.TableDescription) Table {
 	if description == nil {

@@ -2,6 +2,40 @@
 
 This guide explains how `tofuops` keeps your state backend safe: what the approval contract forbids, why `setup` never deletes anything, what the identity trust policies allow, how a bucket in the wrong region is refused and how a bucket policy that other teams also write is merged.
 
+## Bootstrap permissions
+
+The identity that runs `tofuops setup` needs the IAM actions below, grouped by the resource family the adapters in `internal/awsapi` send them to. The **bootstrap admin** profile is what the first run in the account needs, including the create actions; the **steady state** profile is what a later run needs to repair drift once the resources exist, leaving out the create-only actions the first run alone needs.
+
+Check the caller before running `setup` with `tofuops check --config tofuops.yaml --env <env>`: the `IAM-001` check calls `sts:GetCallerIdentity` and simulates the action set of the configured `--env` (or the first configured environment) with `iam:SimulatePrincipalPolicy`, read-only, and reports the missing actions as a `FAIL`. When the caller lacks `iam:SimulatePrincipalPolicy`, the check emits a `WARN` with `observed: "simulation not permitted"` and the remediation to grant it or run the documented admin check — never a `FAIL` for the refused simulation. The DynamoDB lock table family applies only when `lock.mode` is `dynamodb`, and the SSM or Secrets Manager read family only when `secrets.kind` selects that store (`none` and `github` omit both).
+
+### Bootstrap admin profile
+
+Use this profile for the first `tofuops setup` in the account.
+
+| Resource family | IAM actions |
+|-----------------|-------------|
+| S3 bucket configuration | `s3:CreateBucket`, `s3:ListBucket`, `s3:GetBucketLocation`, `s3:GetBucketVersioning`, `s3:PutBucketVersioning`, `s3:GetEncryptionConfiguration`, `s3:PutEncryptionConfiguration`, `s3:GetBucketPublicAccessBlock`, `s3:PutBucketPublicAccessBlock`, `s3:GetBucketOwnershipControls`, `s3:PutBucketOwnershipControls`, `s3:GetBucketPolicy`, `s3:PutBucketPolicy`, `s3:GetLifecycleConfiguration`, `s3:PutLifecycleConfiguration`, `s3:GetBucketTagging`, `s3:PutBucketTagging`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` |
+| KMS | `kms:CreateKey`, `kms:TagResource`, `kms:DescribeKey`, `kms:EnableKey`, `kms:EnableKeyRotation`, `kms:GetKeyRotationStatus`, `kms:GetKeyPolicy`, `kms:PutKeyPolicy`, `kms:ListKeys`, `kms:ListAliases`, `kms:CreateAlias`, `kms:UpdateAlias` |
+| IAM roles, policies and OIDC | `iam:GetOpenIDConnectProvider`, `iam:ListOpenIDConnectProviders`, `iam:CreateOpenIDConnectProvider`, `iam:GetRole`, `iam:CreateRole`, `iam:UpdateAssumeRolePolicy`, `iam:PutRolePermissionsBoundary`, `iam:GetRolePolicy`, `iam:PutRolePolicy`, `iam:ListAttachedRolePolicies`, `iam:AttachRolePolicy` |
+| DynamoDB lock table | `dynamodb:DescribeTable`, `dynamodb:DescribeContinuousBackups`, `dynamodb:CreateTable`, `dynamodb:UpdateContinuousBackups`, `dynamodb:UpdateTable` |
+| STS | `sts:GetCallerIdentity` |
+| SSM read | `ssm:GetParameter` |
+| Secrets Manager read | `secretsmanager:GetSecretValue`, `secretsmanager:DescribeSecret` |
+
+### Steady state profile
+
+Use this profile for reruns against a backend whose bucket, keys, OIDC provider, roles and optional lock table already exist; it repairs drift and keeps the setup lock without the create-only actions.
+
+| Resource family | IAM actions |
+|-----------------|-------------|
+| S3 bucket configuration | `s3:ListBucket`, `s3:GetBucketLocation`, `s3:GetBucketVersioning`, `s3:PutBucketVersioning`, `s3:GetEncryptionConfiguration`, `s3:PutEncryptionConfiguration`, `s3:GetBucketPublicAccessBlock`, `s3:PutBucketPublicAccessBlock`, `s3:GetBucketOwnershipControls`, `s3:PutBucketOwnershipControls`, `s3:GetBucketPolicy`, `s3:PutBucketPolicy`, `s3:GetLifecycleConfiguration`, `s3:PutLifecycleConfiguration`, `s3:GetBucketTagging`, `s3:PutBucketTagging`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` |
+| KMS | `kms:DescribeKey`, `kms:EnableKey`, `kms:EnableKeyRotation`, `kms:GetKeyRotationStatus`, `kms:GetKeyPolicy`, `kms:PutKeyPolicy`, `kms:ListKeys`, `kms:ListAliases`, `kms:CreateAlias`, `kms:UpdateAlias` |
+| IAM roles, policies and OIDC | `iam:GetOpenIDConnectProvider`, `iam:ListOpenIDConnectProviders`, `iam:GetRole`, `iam:UpdateAssumeRolePolicy`, `iam:PutRolePermissionsBoundary`, `iam:GetRolePolicy`, `iam:PutRolePolicy`, `iam:ListAttachedRolePolicies`, `iam:AttachRolePolicy` |
+| DynamoDB lock table | `dynamodb:DescribeTable`, `dynamodb:DescribeContinuousBackups`, `dynamodb:UpdateContinuousBackups`, `dynamodb:UpdateTable` |
+| STS | `sts:GetCallerIdentity` |
+| SSM read | `ssm:GetParameter` |
+| Secrets Manager read | `secretsmanager:GetSecretValue`, `secretsmanager:DescribeSecret` |
+
 ## The approval contract
 
 `tofuops setup` converges, it does not destroy. It reads live AWS, computes the desired configuration from `tofuops.yaml` and issues only the calls needed to close the gap, so it contains no delete call at all — no bucket delete, no object delete, no policy-statement delete, no KMS key schedule-deletion. The guarantee is enforced twice in every build: the semgrep rule `tofuops-no-delete-outside-approval` fails when a `Delete*` call appears in the setup package, and the AST scan in `internal/backend/setup_ports_test.go` fails when `setup.go`, `policy.go`, `desired.go`, `reconciler.go`, `iam_docs.go` or `setup_identity.go` references a selector whose name starts with `Delete` or `ScheduleKeyDeletion`. `DeleteRolePermissionsBoundary`, `DeleteRole`, `DeleteKey` and `ScheduleKeyDeletion` are never used: `setup` only attaches and never detaches a permissions boundary, a managed policy or an inline policy.

@@ -148,6 +148,10 @@ type IAMAPI interface {
 	ListPolicies(ctx context.Context) ([]ManagedPolicy, error)
 	// ListInstanceProfiles returns the sorted names of every instance profile.
 	ListInstanceProfiles(ctx context.Context) ([]string, error)
+	// SimulatePrincipalPolicy evaluates actions against the policies of
+	// policySourceARN without performing them. It is read-only: AWS changes
+	// nothing, and the adapter reports a refusal to simulate as ErrAccessDenied.
+	SimulatePrincipalPolicy(ctx context.Context, policySourceARN string, actions []string) ([]SimulationResult, error)
 }
 
 // DynamoAPI is the port over the DynamoDB lock table.

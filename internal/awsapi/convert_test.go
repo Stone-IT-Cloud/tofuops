@@ -25,6 +25,17 @@ func httpStatusError(status int, err error) error {
 	}
 }
 
+func TestPutObjectInputSetsExplicitServerSideEncryption(t *testing.T) {
+	encrypted := putObjectInput("bucket", "key", []byte("body"), PutOptions{ServerSideEncryption: EncryptionAES256})
+	if encrypted.ServerSideEncryption != s3types.ServerSideEncryptionAes256 {
+		t.Errorf("ServerSideEncryption = %q, want %q", encrypted.ServerSideEncryption, s3types.ServerSideEncryptionAes256)
+	}
+	plain := putObjectInput("bucket", "key", []byte("body"), PutOptions{})
+	if plain.ServerSideEncryption != "" {
+		t.Errorf("ServerSideEncryption = %q, want empty when the option is unset", plain.ServerSideEncryption)
+	}
+}
+
 func TestTranslateErrorMapsKnownCodesToSentinels(t *testing.T) {
 	cases := []struct {
 		name string

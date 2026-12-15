@@ -26,6 +26,17 @@ type FakeBucket struct {
 	ErrorInjector
 	buckets  map[string]*fakeBucket
 	features map[string]map[BucketFeature]bool
+	// Puts keeps every PutObject call with its options, even after the stored
+	// version is deleted, so a test can inspect how the setup lock was written.
+	Puts []PutRecord
+}
+
+// PutRecord is one PutObject call the fake received with the options it
+// carried.
+type PutRecord struct {
+	Bucket  string
+	Key     string
+	Options awsapi.PutOptions
 }
 
 // fakeBucket is the stored state of one bucket.
@@ -425,6 +436,7 @@ func (f *FakeBucket) PutObject(ctx context.Context, bucket, key string, body []b
 	if err != nil {
 		return awsapi.ObjectMeta{}, err
 	}
+	f.Puts = append(f.Puts, PutRecord{Bucket: bucket, Key: key, Options: opts})
 	current, currentErr := stored.selectVersion(key, "")
 	if opts.IfNoneMatch != "" && currentErr == nil {
 		if opts.IfNoneMatch == "*" || opts.IfNoneMatch == current.version.ETag {

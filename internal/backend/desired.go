@@ -2,6 +2,7 @@ package backend
 
 import (
 	"maps"
+	"regexp"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi"
 	"github.com/Stone-IT-Cloud/tofuops/internal/config"
@@ -25,15 +26,38 @@ const (
 	abortIncompleteUploadDays   = 7
 )
 
-// DesiredEncryption returns the default encryption of the state bucket: AES256
-// with the bucket key, or aws:kms with the env KMS key ARN when state.sse asks
-// for it. A missing ARN is a configuration error (exit 2) naming the field.
-func DesiredEncryption(cfg *config.Config, kmsKeyARN string) (awsapi.Encryption, error) {
-	if cfg.State.SSE == awsapi.EncryptionKMS {
-		if kmsKeyARN == "" {
-			return awsapi.Encryption{}, exitcode.Usagef("state.sse is %s but the state KMS key ARN is missing; set state_kms_key_arn in the env tfvars", awsapi.EncryptionKMS)
+// kmsKeyIdentifierPatterns accept the identifiers S3 accepts in a default
+// encryption configuration: a key ARN, an alias ARN, a UUID key id or a
+// multi-Region key id. Anything else, such as a scaffold placeholder, is refused.
+var kmsKeyIdentifierPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$`),
+	regexp.MustCompile(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:alias/.+$`),
+	regexp.MustCompile(`^[0-9a-fA-F-]{36}$`),
+	regexp.MustCompile(`^mrk-[0-9a-f]{32}$`),
+}
+
+// validKMSKeyIdentifier reports whether id is a key ARN, an alias ARN, a UUID
+// key id or a multi-Region key id.
+func validKMSKeyIdentifier(id string) bool {
+	for _, pattern := range kmsKeyIdentifierPatterns {
+		if pattern.MatchString(id) {
+			return true
 		}
-		return awsapi.Encryption{Algorithm: awsapi.EncryptionKMS, KMSKeyID: kmsKeyARN, BucketKeyEnabled: true}, nil
+	}
+	return false
+}
+
+// DesiredEncryption returns the default encryption of the state bucket: AES256
+// with the bucket key, or aws:kms with the given KMS key identifier when
+// state.sse asks for it. An identifier that is not a key ARN, an alias ARN or a
+// key id is a configuration error (exit 2) naming the value.
+func DesiredEncryption(cfg *config.Config, kmsKeyID string) (awsapi.Encryption, error) {
+	if cfg.State.SSE == awsapi.EncryptionKMS {
+		if !validKMSKeyIdentifier(kmsKeyID) {
+			return awsapi.Encryption{}, exitcode.Usagef(
+				"state.sse is %s but the KMS key identifier %q is not a key ARN, an alias ARN or a key id", awsapi.EncryptionKMS, kmsKeyID)
+		}
+		return awsapi.Encryption{Algorithm: awsapi.EncryptionKMS, KMSKeyID: kmsKeyID, BucketKeyEnabled: true}, nil
 	}
 	return awsapi.Encryption{Algorithm: awsapi.EncryptionAES256, BucketKeyEnabled: true}, nil
 }

@@ -64,6 +64,32 @@ func TestAcquireWritesTheLockObjectAndReleaseDeletesIt(t *testing.T) {
 	}
 }
 
+// lastPutOptions returns the options of the newest PutObject of key.
+func lastPutOptions(t *testing.T, bucket *fakes.FakeBucket, key string) awsapi.PutOptions {
+	t.Helper()
+	for index := len(bucket.Puts) - 1; index >= 0; index-- {
+		if bucket.Puts[index].Key == key {
+			return bucket.Puts[index].Options
+		}
+	}
+	t.Fatalf("no PutObject of %s recorded", key)
+	return awsapi.PutOptions{}
+}
+
+func TestAcquireWritesTheLockWithExplicitAES256(t *testing.T) {
+	bucket := lockFixture(t, time.Time{})
+	release, err := Acquire(context.Background(), bucket, testBucket, testHolder)
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if got := lastPutOptions(t, bucket, lockObject).ServerSideEncryption; got != awsapi.EncryptionAES256 {
+		t.Errorf("lock ServerSideEncryption = %q, want %q", got, awsapi.EncryptionAES256)
+	}
+}
+
 func TestAcquireRefusesAFreshLockNamingHolderSinceAndAge(t *testing.T) {
 	since := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Second)
 	bucket := lockFixture(t, since)

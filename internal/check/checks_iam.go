@@ -69,7 +69,7 @@ func checkOIDC(ctx context.Context, env *Env, check Check) *Finding {
 		if getErr != nil {
 			return portFailure(check, arn, getErr)
 		}
-		if provider.URL != backend.OIDCProviderURL {
+		if backend.NormalizeOIDCProviderURL(provider.URL) != backend.NormalizeOIDCProviderURL(backend.OIDCProviderURL) {
 			continue
 		}
 		if provider.ARN == "" {

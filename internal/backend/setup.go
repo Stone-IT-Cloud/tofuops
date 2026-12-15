@@ -21,9 +21,6 @@ type Options struct {
 	DryRun bool
 	// Holder is the caller ARN the setup lock document records.
 	Holder string
-	// KMSKeyARN is the state KMS key ARN of the env, needed when state.sse is
-	// aws:kms.
-	KMSKeyARN string
 	// Repo is the OpenTofu repository path used by the lock-mode conflict rule.
 	// Empty skips the rule.
 	Repo string
@@ -36,14 +33,15 @@ type step struct {
 }
 
 // setupSteps is the fixed order every setup run follows: bucket existence →
-// bucket location → versioning → encryption → public access block → ownership
-// → bucket policy → lifecycle → tags → KMS keys → OIDC provider → roles and
-// their policies → DynamoDB lock table. Each step is idempotent on its own.
+// bucket location → versioning → public access block → ownership → bucket
+// policy → lifecycle → tags → OIDC provider → roles and their attachments →
+// KMS keys and aliases → bucket default encryption → role inline policies →
+// DynamoDB lock table. Encryption follows KMS so a fresh account with
+// state.sse aws:kms converges in one run. Each step is idempotent on its own.
 var setupSteps = []step{
 	{"bucket", stepBucket},
 	{"bucket-location", stepBucketLocation},
 	{"versioning", stepVersioning},
-	{"encryption", stepEncryption},
 	{"public-access-block", stepPublicAccessBlock},
 	{"ownership", stepOwnership},
 	{"bucket-policy", stepBucketPolicy},
@@ -52,6 +50,7 @@ var setupSteps = []step{
 	{"oidc", stepOIDC},
 	{"roles", stepRoles},
 	{"kms", stepKMS},
+	{"encryption", stepEncryption},
 	{"role-inlines", stepRolePolicies},
 	{"dynamodb", stepDynamoDB},
 }
@@ -89,7 +88,7 @@ func Run(ctx context.Context, cfg *config.Config, opts Options, ports Ports) ([]
 	if err := CheckLockConflict(cfg, opts.Repo); err != nil {
 		return nil, err
 	}
-	if _, err := DesiredEncryption(cfg, opts.KMSKeyARN); err != nil {
+	if _, err := DesiredEncryption(cfg, encryptionKeyID(cfg, opts)); err != nil {
 		return nil, err
 	}
 	rec := &Reconciler{DryRun: opts.DryRun, Ports: ports}
@@ -181,10 +180,23 @@ func stepVersioning(ctx context.Context, rec *Reconciler, cfg *config.Config, _ 
 	})
 }
 
-// stepEncryption reconciles the default encryption of the state bucket.
+// encryptionKeyID returns the deterministic KMS alias ARN the bucket default
+// encryption uses when state.sse is aws:kms: the alias of the env in scope, or
+// of the first configured environment.
+func encryptionKeyID(cfg *config.Config, opts Options) string {
+	env := opts.Env
+	if env == "" {
+		env = cfg.Envs()[0]
+	}
+	return cfg.KMSAliasResourceARN(env)
+}
+
+// stepEncryption reconciles the default encryption of the state bucket. It
+// runs after stepKMS and uses the env alias ARN, so a fresh account with
+// state.sse aws:kms converges in one run without any tfvars key.
 func stepEncryption(ctx context.Context, rec *Reconciler, cfg *config.Config, opts Options) error {
 	bucket := cfg.Bucket()
-	desired, err := DesiredEncryption(cfg, opts.KMSKeyARN)
+	desired, err := DesiredEncryption(cfg, encryptionKeyID(cfg, opts))
 	if err != nil {
 		return err
 	}

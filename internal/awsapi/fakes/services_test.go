@@ -185,8 +185,8 @@ func TestFakeIAMOIDCProviders(t *testing.T) {
 		t.Fatalf("CreateOpenIDConnectProvider = %q, %v; want an ARN", providerARN, err)
 	}
 	provider, err := fake.GetOpenIDConnectProvider(ctx, providerARN)
-	if err != nil || provider.URL != "https://token.actions.githubusercontent.com" {
-		t.Fatalf("GetOpenIDConnectProvider = %+v, %v; want the created provider", provider, err)
+	if err != nil || provider.URL != "token.actions.githubusercontent.com" {
+		t.Fatalf("GetOpenIDConnectProvider = %+v, %v; want the created provider in the AWS URL shape", provider, err)
 	}
 	if arns, listErr := fake.ListOpenIDConnectProviders(ctx); listErr != nil || !slices.Equal(arns, []string{providerARN}) {
 		t.Errorf("ListOpenIDConnectProviders = %v, %v; want the created provider", arns, listErr)

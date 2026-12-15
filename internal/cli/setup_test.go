@@ -99,7 +99,6 @@ func setupReportSteps() []setupReportStep {
 	steps := []setupReportStep{
 		{"bucket", setupResource},
 		{"versioning", setupResource},
-		{"encryption", setupResource},
 		{"public-access-block", setupResource},
 		{"ownership", setupResource},
 		{"bucket-policy", setupResource},
@@ -112,6 +111,7 @@ func setupReportSteps() []setupReportStep {
 		{"attach:deploy:dev", deployARN},
 		{"kms:dev", aliasARN},
 		{"kms-alias:dev", "alias/linia-tfstate-dev"},
+		{"encryption", setupResource},
 		{"inline:plan", planARN},
 		{"inline:deploy:dev", deployARN},
 	}
@@ -386,69 +386,48 @@ func TestSetupReportsTheActionsAppliedBeforeAFailure(t *testing.T) {
 	}
 }
 
-func TestSetupKMSReadsTheKeyARNFromTheEnvTfvars(t *testing.T) {
+func TestSetupKMSIgnoresTheTfvarsPlaceholderAndUsesTheAliasARN(t *testing.T) {
 	configPath, _ := setupWorkspace(t, "  sse: aws:kms\n")
 	clients := setupFakes()
 	withFakeSetupClients(t, clients)
 	root := filepath.Dir(configPath)
 	mustWrite(t, filepath.Join(root, "tf", "main.tf"), "terraform {\n  required_version = \">= 1.13.0\"\n}\n")
-	keyARN := "arn:aws:kms:us-east-1:454334563305:key/1b2c3d4e-0000-0000-0000-000000000000"
-	mustWrite(t, filepath.Join(root, "tf", "envs", "dev.tfvars"), "stack = \"dev\"\nstate_kms_key_arn = \""+keyARN+"\"\n")
+	mustWrite(t, filepath.Join(root, "tf", "envs", "dev.tfvars"), "stack = \"dev\"\nstate_kms_key_arn = \"<set the state KMS key ARN from tofuops setup>\"\n")
 
 	code, _, stderr := runCLI(t, "setup", "--config", configPath, "--repo", root, "--env", "dev")
 
 	if code != exitcode.OK {
 		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
 	}
+	wantKey := "arn:aws:kms:" + setupRegion + ":" + setupAccount + ":alias/linia-tfstate-dev"
 	encryption, err := clients.bucket.GetEncryption(context.Background(), setupBucket)
 	if err != nil {
 		t.Fatalf("GetEncryption: %v", err)
 	}
-	if encryption.Algorithm != awsapi.EncryptionKMS || encryption.KMSKeyID != keyARN || !encryption.BucketKeyEnabled {
-		t.Errorf("encryption = %+v, want aws:kms with %s and the bucket key", encryption, keyARN)
+	if encryption.Algorithm != awsapi.EncryptionKMS || encryption.KMSKeyID != wantKey || !encryption.BucketKeyEnabled {
+		t.Errorf("encryption = %+v, want aws:kms with %s and the bucket key", encryption, wantKey)
 	}
 }
 
-func TestSetupKMSWithoutAKeyInTheTfvarsExitsTwo(t *testing.T) {
+func TestSetupKMSConvergesWithoutAnyTfvarsKey(t *testing.T) {
 	configPath, _ := setupWorkspace(t, "  sse: aws:kms\n")
 	clients := setupFakes()
 	withFakeSetupClients(t, clients)
 	root := filepath.Dir(configPath)
 	mustWrite(t, filepath.Join(root, "tf", "main.tf"), "terraform {\n  required_version = \">= 1.13.0\"\n}\n")
-	mustWrite(t, filepath.Join(root, "tf", "envs", "dev.tfvars"), "stack = \"dev\"\n")
 
 	code, _, stderr := runCLI(t, "setup", "--config", configPath, "--repo", root)
 
-	if code != exitcode.Usage {
-		t.Fatalf("exit = %d, want %d", code, exitcode.Usage)
+	if code != exitcode.OK {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if !strings.Contains(stderr, "state_kms_key_arn") {
-		t.Errorf("stderr = %q, want the missing key named", stderr)
+	wantKey := "arn:aws:kms:" + setupRegion + ":" + setupAccount + ":alias/linia-tfstate-dev"
+	encryption, err := clients.bucket.GetEncryption(context.Background(), setupBucket)
+	if err != nil {
+		t.Fatalf("GetEncryption: %v", err)
 	}
-	if writes := clients.bucket.MutatingCalls(); len(writes) != 0 {
-		t.Errorf("a missing KMS key wrote %v, want nothing", writes)
-	}
-}
-
-func TestSetupKMSWithAMalformedTfvarsRecordsTheFailure(t *testing.T) {
-	configPath, auditPath := setupWorkspace(t, "  sse: aws:kms\n")
-	clients := setupFakes()
-	withFakeSetupClients(t, clients)
-	root := filepath.Dir(configPath)
-	mustWrite(t, filepath.Join(root, "tf", "main.tf"), "terraform {\n  required_version = \">= 1.13.0\"\n}\n")
-	mustWrite(t, filepath.Join(root, "tf", "envs", "dev.tfvars"), "state_kms_key_arn = [unterminated\n")
-
-	code, _, stderr := runCLI(t, "setup", "--config", configPath, "--repo", root, "--env", "dev")
-
-	if code != exitcode.Usage {
-		t.Fatalf("exit = %d, want %d (stderr: %s)", code, exitcode.Usage, stderr)
-	}
-	records := readAuditRecords(t, auditPath)
-	if len(records) != 1 {
-		t.Fatalf("audit records = %d, want one failure record", len(records))
-	}
-	if records[0].Command != "setup" || records[0].ExitCode != code || records[0].Result != "error" {
-		t.Errorf("audit record = %+v, want command setup, result error and exit %d", records[0], code)
+	if encryption.Algorithm != awsapi.EncryptionKMS || encryption.KMSKeyID != wantKey || !encryption.BucketKeyEnabled {
+		t.Errorf("encryption = %+v, want aws:kms with %s and the bucket key", encryption, wantKey)
 	}
 }
 

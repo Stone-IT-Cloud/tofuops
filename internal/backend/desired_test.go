@@ -40,6 +40,62 @@ func TestDesiredEncryptionUsesTheEnvKMSKeyWhenSSEIsKMS(t *testing.T) {
 	}
 }
 
+func TestDesiredEncryptionRefusesAPlaceholderKMSKeyIdentifier(t *testing.T) {
+	cfg := setupConfig(t, awsapi.EncryptionKMS)
+	placeholder := "<set the state KMS key ARN from tofuops setup>"
+
+	_, err := DesiredEncryption(cfg, placeholder)
+
+	if err == nil {
+		t.Fatal("DesiredEncryption accepted the placeholder, want a usage error")
+	}
+	var coded *exitcode.Error
+	if !errors.As(err, &coded) || coded.Code != exitcode.Usage {
+		t.Fatalf("error = %v, want a usage error (exit 2)", err)
+	}
+	if !strings.Contains(err.Error(), placeholder) {
+		t.Errorf("error = %q, want it to name the bad value %q", err, placeholder)
+	}
+}
+
+func TestDesiredEncryptionRefusesAnInvalidKMSKeyIdentifier(t *testing.T) {
+	cfg := setupConfig(t, awsapi.EncryptionKMS)
+
+	_, err := DesiredEncryption(cfg, "not-a-key-id")
+
+	if err == nil {
+		t.Fatal("DesiredEncryption accepted an invalid key identifier, want a usage error")
+	}
+	var coded *exitcode.Error
+	if !errors.As(err, &coded) || coded.Code != exitcode.Usage {
+		t.Fatalf("error = %v, want a usage error (exit 2)", err)
+	}
+	if !strings.Contains(err.Error(), "not-a-key-id") {
+		t.Errorf("error = %q, want it to name the bad value", err)
+	}
+}
+
+func TestDesiredEncryptionAcceptsEveryValidKMSKeyIdentifier(t *testing.T) {
+	cfg := setupConfig(t, awsapi.EncryptionKMS)
+	valid := []string{
+		testKMSKeyARN,
+		"arn:aws:kms:us-east-1:454334563305:alias/linia-tfstate-dev",
+		"arn:aws-us-gov:kms:us-gov-west-1:454334563305:key/1b2c3d4e-0000-0000-0000-000000000000",
+		"1b2c3d4e-0000-0000-0000-000000000000",
+		"mrk-0123456789abcdef0123456789abcdef",
+	}
+	for _, keyID := range valid {
+		got, err := DesiredEncryption(cfg, keyID)
+		if err != nil {
+			t.Errorf("DesiredEncryption(%q): %v", keyID, err)
+			continue
+		}
+		if got.KMSKeyID != keyID || got.Algorithm != awsapi.EncryptionKMS || !got.BucketKeyEnabled {
+			t.Errorf("DesiredEncryption(%q) = %+v, want the key id, aws:kms and the bucket key", keyID, got)
+		}
+	}
+}
+
 func TestDesiredEncryptionNamesTheMissingKMSKey(t *testing.T) {
 	cfg := setupConfig(t, awsapi.EncryptionKMS)
 
@@ -52,8 +108,8 @@ func TestDesiredEncryptionNamesTheMissingKMSKey(t *testing.T) {
 	if !errors.As(err, &coded) || coded.Code != exitcode.Usage {
 		t.Fatalf("error = %v, want a usage error (exit 2)", err)
 	}
-	if !strings.Contains(err.Error(), "state_kms_key_arn") || !strings.Contains(err.Error(), "KMS key ARN") {
-		t.Errorf("error = %q, want it to name the missing key", err)
+	if !strings.Contains(err.Error(), "KMS key identifier") {
+		t.Errorf("error = %q, want it to name the missing key identifier", err)
 	}
 }
 

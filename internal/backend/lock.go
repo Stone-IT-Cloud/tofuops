@@ -92,6 +92,15 @@ func replaceIfStale(ctx context.Context, bucket awsapi.BucketAPI, name, holder s
 	if err := checkStale(name, body, time.Now()); err != nil {
 		return awsapi.ObjectMeta{}, err
 	}
+	if meta.VersionID == "" {
+		// A setup interrupted before versioning was enabled leaves a lock with
+		// no version to replace, so the create-only write would fail forever:
+		// remove the lock object first, then take it afresh.
+		if err := bucket.DeleteObject(ctx, name, lockObjectKey, ""); err != nil && !errors.Is(err, awsapi.ErrNotFound) {
+			return awsapi.ObjectMeta{}, awsError("remove the unversioned stale setup lock "+lockObjectKey+" in "+name, err)
+		}
+		return putLock(ctx, bucket, name, holder, "")
+	}
 	return putLock(ctx, bucket, name, holder, meta.VersionID)
 }
 

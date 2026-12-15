@@ -351,6 +351,28 @@ func TestSetupKMSWithoutAKeyInTheTfvarsExitsTwo(t *testing.T) {
 	}
 }
 
+func TestSetupKMSWithAMalformedTfvarsRecordsTheFailure(t *testing.T) {
+	configPath, auditPath := setupWorkspace(t, "  sse: aws:kms\n")
+	clients := setupFakes()
+	withFakeSetupClients(t, clients)
+	root := filepath.Dir(configPath)
+	mustWrite(t, filepath.Join(root, "tf", "main.tf"), "terraform {\n  required_version = \">= 1.13.0\"\n}\n")
+	mustWrite(t, filepath.Join(root, "tf", "envs", "dev.tfvars"), "state_kms_key_arn = [unterminated\n")
+
+	code, _, stderr := runCLI(t, "setup", "--config", configPath, "--repo", root, "--env", "dev")
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit = %d, want %d (stderr: %s)", code, exitcode.Usage, stderr)
+	}
+	records := readAuditRecords(t, auditPath)
+	if len(records) != 1 {
+		t.Fatalf("audit records = %d, want one failure record", len(records))
+	}
+	if records[0].Command != "setup" || records[0].ExitCode != code || records[0].Result != "error" {
+		t.Errorf("audit record = %+v, want command setup, result error and exit %d", records[0], code)
+	}
+}
+
 func TestSetupFlagsAreDocumented(t *testing.T) {
 	want := []string{"config", "dry-run", "env", "json", "repo"}
 

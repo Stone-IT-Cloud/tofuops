@@ -136,6 +136,28 @@ func TestAcquireTreatsAnUnreadableLockBodyAsStale(t *testing.T) {
 	}
 }
 
+func TestAcquireReplacesAStaleLockWithoutAVersionID(t *testing.T) {
+	bucket := &fakes.FakeBucket{}
+	bucket.SeedBucket(testBucket, testRegion)
+	bucket.SeedVersioning(testBucket, awsapi.VersioningUnset)
+	bucket.SeedObjectVersion(testBucket, lockObject,
+		awsapi.ObjectVersion{VersionID: ""}, lockBodyAt(testHolder, time.Now().UTC().Add(-20*time.Minute)))
+
+	release, err := Acquire(context.Background(), bucket, testBucket, testHolder)
+
+	if err != nil {
+		t.Fatalf("Acquire over an unversioned stale lock: %v", err)
+	}
+	if _, body, getErr := bucket.GetObject(context.Background(), testBucket, lockObject, ""); getErr != nil {
+		t.Fatalf("GetObject: %v", getErr)
+	} else if !strings.Contains(string(body), testHolder) {
+		t.Errorf("lock body = %s, want the new holder", body)
+	}
+	if err := release(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+}
+
 func wantUsageError(t *testing.T, err error, contains string) {
 	t.Helper()
 	var coded *exitcode.Error

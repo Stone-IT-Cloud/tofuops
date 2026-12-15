@@ -90,7 +90,7 @@ func runSetup(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error 
 	}
 	opts, err := setupOptions(fs, cfg, env, identity)
 	if err != nil {
-		return err
+		return appendFailedSetup(writer, setupRecord(cfg, env, identity, exitCodeOf(err), start), err)
 	}
 	actions, runErr := backend.Run(ctx, cfg, opts, ports)
 	if runErr != nil {

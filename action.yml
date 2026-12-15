@@ -43,6 +43,12 @@ inputs:
     description: Newline-separated KEY=VALUE pairs forwarded to tofuops run plan as --extra-var flags.
     required: false
     default: ""
+  drift:
+    description: >-
+      Set to "true" to run tofuops check --drift, reporting live drift read-only and exiting 3 when
+      the plan changes or destroys resources.
+    required: false
+    default: "false"
 
 outputs:
   check-report:
@@ -216,11 +222,16 @@ runs:
         CONFIG: ${{ inputs.config }}
         ENV_NAME: ${{ inputs.env }}
         REPO: ${{ inputs.repo }}
+        DRIFT: ${{ inputs.drift }}
       run: |
         set -uo pipefail
         report="${RUNNER_TEMP}/tofuops-check.json"
+        args=(check --json --env "${ENV_NAME}" --config "${CONFIG}" --repo "${REPO}")
+        if [ "${DRIFT}" = "true" ]; then
+          args+=(--drift)
+        fi
         set +e
-        tofuops check --json --env "${ENV_NAME}" --config "${CONFIG}" --repo "${REPO}" > "${report}"
+        tofuops "${args[@]}" > "${report}"
         code=$?
         set -e
         printf 'check-report=%s\n' "${report}" >> "${GITHUB_OUTPUT}"

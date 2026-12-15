@@ -162,6 +162,34 @@ func (r *Runner) Plan(ctx context.Context, spec guard.RunSpec, outPath string) (
 	return r.ShowJSON(ctx, absOut)
 }
 
+// PlanDrift runs a read-only tofu plan in detailed-exitcode mode without a
+// saved plan file and parses the per-resource changes of its human output. Exit
+// code 0 means no changes, 2 means changes and any other code is a tofu error
+// (exit 4). The invocation never passes -out and never calls apply.
+func (r *Runner) PlanDrift(ctx context.Context, spec guard.RunSpec) (Summary, error) {
+	args := make([]string, 0, 5+len(spec.Passthrough))
+	args = append(args,
+		"plan",
+		"-detailed-exitcode",
+		"-lock=false",
+		"-input=false",
+		"-var-file="+spec.TfvarsPath,
+	)
+	args = append(args, spec.Passthrough...)
+	stdout, stderr, code, err := r.run(ctx, args...)
+	if err != nil || code == spawnFailed {
+		return Summary{}, exitcode.AWSf("tofu plan failed: %s", failureDetail(stderr, err))
+	}
+	if code != 0 && code != 2 {
+		return Summary{}, exitcode.AWSf("tofu plan failed: %s", failureDetail(stderr, err))
+	}
+	summary := ParsePlanText(stdout)
+	if code == 2 {
+		summary.Drift = true
+	}
+	return summary, nil
+}
+
 // ShowJSON parses the saved plan outPath with "tofu show -json".
 func (r *Runner) ShowJSON(ctx context.Context, outPath string) (Summary, error) {
 	absPath, err := absolutePath(outPath)

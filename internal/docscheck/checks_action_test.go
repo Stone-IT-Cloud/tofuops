@@ -86,7 +86,10 @@ func TestGithubActionDocDocumentsTheActionContract(t *testing.T) {
 func TestGithubActionDocDriftFailsOnAMissingSectionOrLink(t *testing.T) {
 	root := repoRoot(t)
 	doc := readRepo(t, root, githubActionDoc)
-	mutated := replaceOnce(t, doc, "id-token: write", "id-token: none")
+	mutated := strings.ReplaceAll(doc, "id-token: write", "id-token: none")
+	if mutated == doc {
+		t.Fatal("fixture mutation did not remove id-token: write")
+	}
 	assertDrift(t, checkGithubActionDoc, githubActionDoc, mutated, "id-token: write")
 
 	missingLink := replaceOnce(t, doc, "(commands.md)", "(commands-removed.md)")

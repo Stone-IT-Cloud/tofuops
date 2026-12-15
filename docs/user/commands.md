@@ -17,7 +17,7 @@ This manual lists every `tofuops` command, its flags, its exit codes and the JSO
 | 0 | ok |
 | 1 | findings / check FAIL |
 | 2 | config, usage, validation or guard error |
-| 3 | drift or destroy detected in a plan |
+| 3 | drift or destroy detected in a plan or `check --drift` report |
 | 4 | AWS / IO / network error |
 
 ## Environment variables
@@ -25,7 +25,7 @@ This manual lists every `tofuops` command, its flags, its exit codes and the JSO
 | Variable | Used by | Default | Effect |
 |----------|---------|---------|--------|
 | `TOFUOPS_ENV` | `run plan`, `run apply` | unset | Environment name used when `--env` is omitted; `--env` always wins. It must be one of the configured `envs`. |
-| `TOFU_TFVARS_FILE` | `run plan`, `run apply` | unset | Mandatory repository tfvars file `tf/envs/<env>.tfvars`; never defaulted. |
+| `TOFU_TFVARS_FILE` | `check --drift --env`, `run plan`, `run apply` | unset | Mandatory repository tfvars file `tf/envs/<env>.tfvars`; never defaulted. `check --drift` without `--env` derives each environment's repository tfvars path and still validates it through the guard. |
 | `TOFUOPS_ALLOW_DESTROY` | `state restore`, `lock release`, `teardown`, destructive `run apply` | unset | Set to `1` to approve a destructive run in a non-interactive shell, together with a matching `--confirm=<resource>`. |
 | `TOFUOPS_AUDIT_LOG` | every command that records an audit entry | `$XDG_STATE_HOME/tofuops/audit.jsonl`, else `~/.local/state/tofuops/audit.jsonl` (`%LOCALAPPDATA%\tofuops\audit.jsonl` on Windows) | Path of the append-only JSONL audit log. When set to `-`, one JSON object per line streams to stdout, or to stderr when the command runs with `--json` so stdout stays exactly one JSON document; the stream sink needs no filesystem access. |
 | `TOFUOPS_BACKUP_DIR` | `state backup`, `state restore`, `lock release`, `teardown`, `run apply` | `.tofuops/backups/<project>` under the working directory | Root directory of state, restore, lock and teardown backups. |
@@ -90,6 +90,7 @@ Audit the backend, the OpenTofu repository and the secret configuration read-onl
 
 ```bash
 tofuops check --config tofuops.yaml [--env <env>] [--repo <path>] [--secrets] [--json] [--list [--markdown]]
+tofuops check --drift --config tofuops.yaml [--env <env>] [--repo <path>] [--json]
 ```
 
 Flags:
@@ -101,8 +102,9 @@ Flags:
 - `--json` — emit one JSON document instead of text.
 - `--list` — print the check catalogue and exit 0 without reading the configuration or building an AWS client.
 - `--markdown` — with `--list`, print the catalogue as the Markdown document shared with [checks.md](checks.md).
+- `--drift` — run a read-only detailed-exitcode `tofu plan` per environment instead of the static catalogue; mutually exclusive with `--list` and `--markdown`. With `--env` it checks one environment, without it every configured environment runs sequentially. It needs the read-only plan role (`<project>-tofu-plan`), the guard's tfvars validation and an existing state object; it never writes a plan file, never calls `apply` and issues no mutating AWS call.
 
-Exit codes: 0 when no finding has severity `FAIL`; 1 when at least one finding is `FAIL` (`--json` still prints its one document); 2 when the configuration is invalid, the file is missing, or `--env` is not configured; 4 on an AWS, IO or network error that prevents the run. A port error that only affects one check becomes a `FAIL` finding carrying the error text in `observed`, not exit 4.
+Exit codes: 0 when no finding has severity `FAIL`, or with `--drift` when no environment drifted; 1 when at least one finding is `FAIL` (`--json` still prints its one document); 3 when `--drift` detects drift (the report is still printed); 2 when the configuration is invalid, the file is missing, `--env` is not configured, or a `--drift` guard check fails before any `tofu` call; 4 on an AWS, IO, network or tofu execution error that prevents the run. A port error that only affects one static check becomes a `FAIL` finding carrying the error text in `observed`, not exit 4.
 
 `check` is strictly read-only: it issues no mutating AWS call, and every AWS port failure is reported as a finding instead of aborting the rest of the catalogue. The catalogue covers the AWS account and profile (`AWS-*`), the state bucket (`BK-*`), the lock mode and DynamoDB table (`LK-*`), the state object and its versions (`ST-*`), the KMS keys and aliases (`KM-*`), the GitHub OIDC provider and IAM roles (`ID-*`), the caller's bootstrap permissions (`IAM-001`), secret stores and payload keys (`SEC-*`), the OpenTofu repository (`REPO-*`) and the audit log path (`AUD-001`). [checks.md](checks.md) is generated from `tofuops check --list --markdown` and lists every ID, severity, condition and remediation; the secret checks never print a payload value. Findings are sorted by ID and then resource.
 
@@ -120,6 +122,33 @@ JSON output:
 ```json
 {"schema_version":1,"project":"linia","account":"454334563305","region":"us-east-1","findings":[{"id":"BK-002","severity":"FAIL","resource":"s3://linia-tfstate-454334563305","observed":"versioning=Suspended","expected":"versioning=Enabled","remediation":"run `tofuops setup`"}],"summary":{"fail":1,"warn":0,"info":0}}
 ```
+
+### Drift report
+
+`tofuops check --drift` answers whether the live infrastructure of an environment still matches the declared state, without applying anything and without writing a plan file. Drift is separate from the static check catalogue: the catalogue verifies the backend, repository and secret configuration (`AWS-*`, `BK-*`, `LK-*`, `ST-*`, `KM-*`, `ID-*`, `SEC-*`, `REPO-*`, `IAM-001`, `AUD-001` in [checks.md](checks.md)), while `--drift` runs a read-only detailed-exitcode `tofu plan` per environment and reports the resources that would change.
+
+The identity that runs `check --drift` needs the read-only plan role (`<project>-tofu-plan`) and no write permission. The command loads `--config` once, then for every processed environment runs the guard: with `--env` it validates `TOFUOPS_ENV`/`TOFU_TFVARS_FILE` (the mandatory `tf/envs/<env>.tfvars` of the repository, its location, existence and declared `stack`); without `--env` it processes every configured environment sequentially and derives each environment's repository tfvars path for the same guard validation. The guard also verifies that the state object exists (`HeadObject`). Any guard or configuration failure exits 2 before a single `tofu` process starts.
+
+The plan invocation is `tofu plan -detailed-exitcode -lock=false -input=false -var-file=<tfvars> [passthrough]` through `internal/runner`: exit code 0 means no changes, 2 means changes and 1 is an error. It never passes `-out`, writes no plan file, never calls `apply` and issues no mutating AWS call. Per-resource actions are parsed from the plan's human output (`# <address> will be created`, `will be updated in-place`, `will be destroyed`, `must be replaced`); the normalized `actions` values are `create`, `update`, `delete` and `replace`. A replaced resource counts in `replace`, not in `destroy`, and an output-only change reports `drift: true` with an empty `resources` array.
+
+Text output for one environment:
+
+```
+env dev: drift
+1 to add, 1 to change, 2 to destroy, 0 to replace
+aws_s3_bucket.new: create
+aws_lambda_function.api: update
+aws_instance.a: delete
+aws_instance.b: delete
+```
+
+JSON output is always an array with one block per processed environment, in configuration order (a single block under `--env`):
+
+```json
+[{"schema_version":1,"env":"dev","drift":true,"add":1,"change":1,"destroy":2,"replace":0,"resources":[{"address":"aws_s3_bucket.new","actions":["create"]},{"address":"aws_lambda_function.api","actions":["update"]},{"address":"aws_instance.a","actions":["delete"]},{"address":"aws_instance.b","actions":["delete"]}]}]
+```
+
+Exit codes for `--drift`: 0 when no processed environment drifted; 3 when at least one did (the report is printed and stderr stays empty); 2 on a configuration or guard error; 4 on a tofu execution, AWS, IO or network error. `--drift` cannot be combined with `--list` or `--markdown` (exit 2).
 
 ## import audit
 

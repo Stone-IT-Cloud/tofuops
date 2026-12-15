@@ -52,7 +52,7 @@ tofuops state list --config tofuops.yaml --env dev
 |---------|--------------|
 | `tofuops version` | Print the version, commit and build date, or one JSON document with `--json`. |
 | `tofuops setup` | Create or repair the bucket, KMS keys, OIDC provider, IAM roles and optional DynamoDB lock table, with a dry run. |
-| `tofuops check` | Run the read-only check catalogue against AWS, the repository and the secret store; `--list --markdown` prints the catalogue. |
+| `tofuops check` | Run the read-only check catalogue against AWS, the repository and the secret store; `--list --markdown` prints the catalogue and `--drift` reports live drift per environment without writing a plan file. |
 | `tofuops run plan` | Guard the environment and tfvars file, run `tofu plan`, save the plan and exit 3 on a destructive plan. |
 | `tofuops run apply` | Verify the plan hash, apply the saved plan after a backup and the destroy gate. |
 | `tofuops state backup`, `state list`, `state restore` | Back up, list and restore state versions; restore takes a backup first and needs typed confirmation. |

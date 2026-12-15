@@ -17,6 +17,7 @@ All notable changes to this project are documented in this file. The format foll
 - `tofuops precommit install` and `precommit template`: the embedded shared pre-commit template with pinned hook revisions and git hook installation.
 - `tofuops teardown`: full version backup, then guarded deletion of the state versions and the bucket.
 - The complete documentation set under `docs/` (`docs/user/`, `docs/developer/`, `docs/adr/`), `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md`, `CODEOWNERS` and the documentation-drift gates in `internal/docscheck`.
+- The published composite GitHub Action (`action.yml` at the repository root) that wraps `tofuops check --json`, `tofuops run plan` and an opt-in `plan-apply`, never passes `-auto-approve`, never accepts AWS credentials and never handles secret values, with the moving major tag (`v1` for the latest `v1.x.y`) published by the release pipeline and the usage guide in `docs/user/github-action.md`.
 - CI `docs` job and the pre-commit `docs-gate` hook that fail a pull request when a document drifts from the binary.
 
 ### Changed

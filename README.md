@@ -77,7 +77,7 @@ tofuops state list --config tofuops.yaml --env dev
 
 ## Documentation
 
-- User manual: [commands](docs/user/commands.md), [configuration](docs/user/configuration.md), [checks](docs/user/checks.md), [secrets](docs/user/secrets.md), [import](docs/user/import.md), [security](docs/user/security.md), [troubleshooting](docs/user/troubleshooting.md)
+- User manual: [commands](docs/user/commands.md), [configuration](docs/user/configuration.md), [checks](docs/user/checks.md), [secrets](docs/user/secrets.md), [import](docs/user/import.md), [GitHub Action](docs/user/github-action.md), [security](docs/user/security.md), [troubleshooting](docs/user/troubleshooting.md)
 - Developer guide: [architecture](docs/developer/architecture.md), [testing](docs/developer/testing.md), [releasing](docs/developer/releasing.md), [importer coverage](docs/developer/importer-coverage.md)
 - Decision records: [docs/adr/README.md](docs/adr/README.md)
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)

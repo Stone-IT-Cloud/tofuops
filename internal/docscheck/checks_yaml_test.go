@@ -35,7 +35,7 @@ func TestWorkflowsAndGoreleaserAreValidYAML(t *testing.T) {
 	if len(paths) < 4 {
 		t.Fatalf("found %d workflow files, want at least 4", len(paths))
 	}
-	paths = append(paths, filepath.Join(root, ".goreleaser.yaml"))
+	paths = append(paths, filepath.Join(root, ".goreleaser.yaml"), filepath.Join(root, "action.yml"))
 	for _, path := range paths {
 		if err := checkYAMLDocument(path); err != nil {
 			t.Error(err)

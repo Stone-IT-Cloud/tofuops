@@ -51,6 +51,8 @@ func commandRegistry() registry {
 		"setup":   setupCommand(),
 		"env":     envCommand(),
 		"secrets": secretsCommand(),
+		"state":   stateCommand(),
+		"lock":    lockCommand(),
 	}
 }
 

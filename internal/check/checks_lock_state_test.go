@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -89,4 +90,58 @@ func TestST004SingleVersionWarning(t *testing.T) {
 	fixture.ports.bucket.SeedObject(testBucket, testStateKey, []byte("only-one-version"))
 
 	assertCheckFail(t, "ST-004", &fixture.env, SeverityWarn)
+}
+
+// seedStateHistory seeds live versions and delete markers of the state key
+// plus sibling .tflock versions, which share the state key as a prefix.
+func seedStateHistory(t *testing.T, fixture *checkFixture, live, markers, locks int) {
+	t.Helper()
+	now := time.Now().UTC()
+	stateKey := fixture.cfg.StateKey("dev")
+	for i := 0; i < live; i++ {
+		fixture.ports.bucket.SeedObjectVersion(testBucket, stateKey,
+			awsapi.ObjectVersion{VersionID: fmt.Sprintf("s%d", i), LastModified: now.Add(-time.Duration(i) * time.Minute)},
+			[]byte("state"))
+	}
+	for i := 0; i < markers; i++ {
+		fixture.ports.bucket.SeedObjectVersion(testBucket, stateKey,
+			awsapi.ObjectVersion{VersionID: fmt.Sprintf("d%d", i), DeleteMarker: true,
+				LastModified: now.Add(-time.Duration(i+10) * time.Minute)}, nil)
+	}
+	for i := 0; i < locks; i++ {
+		fixture.ports.bucket.SeedObjectVersion(testBucket, fixture.cfg.LockObjectKey("dev"),
+			awsapi.ObjectVersion{VersionID: fmt.Sprintf("l%d", i), LastModified: now}, []byte("lock"))
+	}
+}
+
+func TestST004CountsOnlyLiveStateVersions(t *testing.T) {
+	cases := []struct {
+		name     string
+		live     int
+		observed string
+	}{
+		{"four live versions pass despite markers and sibling versions", 4, ""},
+		{"one live version warns with the count", 1, "versions=1"},
+		{"delete markers and sibling versions are not live state versions", 0, "versions=0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newBareFixture(t)
+			seedStateHistory(t, fixture, tc.live, 2, 3)
+
+			finding := runCheck(t, "ST-004", &fixture.env)
+			if tc.observed == "" {
+				if finding != nil {
+					t.Fatalf("ST-004 = %+v, want pass with %d live versions", *finding, tc.live)
+				}
+				return
+			}
+			if finding == nil {
+				t.Fatalf("ST-004 = nil, want WARN naming %s", tc.observed)
+			}
+			if finding.Severity != SeverityWarn || finding.Observed != tc.observed {
+				t.Errorf("ST-004 = %s %q, want WARN %q", finding.Severity, finding.Observed, tc.observed)
+			}
+		})
+	}
 }

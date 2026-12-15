@@ -220,8 +220,40 @@ func TestValidationRejectsBrokenDeployAndRepo(t *testing.T) {
 		{"bad boundary arn", minimalYAML + "deploy: {permissions_boundary_arn: not-an-arn}\n", "deploy.permissions_boundary_arn"},
 		{"bad extra policy arn", minimalYAML + "deploy: {extra_managed_policy_arns: [not-an-arn]}\n", "deploy.extra_managed_policy_arns"},
 		{"bad extra deploy policy arn", minimalYAML + "deploy: {extra_deploy_managed_policy_arns: [not-an-arn]}\n", "deploy.extra_deploy_managed_policy_arns"},
+		{"bad aws account literal", minimalYAML + "deploy: {extra_managed_policy_arns: [arn:aws:iam::awsx:policy/AdministratorAccess]}\n", "deploy.extra_managed_policy_arns"},
+		{"bad short account", minimalYAML + "deploy: {permissions_boundary_arn: arn:aws:iam::12345:policy/boundary}\n", "deploy.permissions_boundary_arn"},
+		{"empty aws managed resource", minimalYAML + "deploy: {extra_deploy_managed_policy_arns: [arn:aws:iam::aws:]}\n", "deploy.extra_deploy_managed_policy_arns"},
+		{"placeholder arn", minimalYAML + "deploy: {extra_managed_policy_arns: [\"<set the policy ARN>\"]}\n", "deploy.extra_managed_policy_arns"},
 		{"bad tofu version", minimalYAML + "repo: {min_tofu_version: \"1.13\"}\n", "repo.min_tofu_version"},
 	})
+}
+
+func TestDeployLoadsAWSManagedPolicyARNs(t *testing.T) {
+	body := minimalYAML + "deploy:\n" +
+		"  permissions_boundary_arn: arn:aws:iam::aws:policy/AdministratorAccess\n" +
+		"  extra_managed_policy_arns:\n" +
+		"    - arn:aws:iam::aws:policy/ReadOnlyAccess\n" +
+		"    - arn:aws:iam::aws:policy/service-role/AWSBackupDefaultServiceRole\n" +
+		"    - arn:aws-cn:iam::aws:policy/ReadOnlyAccess\n" +
+		"    - arn:aws-us-gov:iam::aws:policy/ReadOnlyAccess\n" +
+		"    - arn:aws:iam::123456789012:policy/customer\n" +
+		"  extra_deploy_managed_policy_arns:\n" +
+		"    - arn:aws:iam::aws:policy/AdministratorAccess\n" +
+		"    - arn:aws:iam::aws:policy/service-role/AWSBackupDefaultServiceRole\n" +
+		"    - arn:aws-cn:iam::aws:policy/AdministratorAccess\n" +
+		"    - arn:aws-us-gov:iam::aws:policy/AdministratorAccess\n" +
+		"    - arn:aws:iam::123456789012:policy/customer-deploy\n"
+
+	cfg := mustLoad(t, body)
+	if cfg.Deploy.PermissionsBoundaryARN != "arn:aws:iam::aws:policy/AdministratorAccess" {
+		t.Errorf("PermissionsBoundaryARN = %q", cfg.Deploy.PermissionsBoundaryARN)
+	}
+	if len(cfg.Deploy.ExtraManagedPolicyARNs) != 5 {
+		t.Errorf("ExtraManagedPolicyARNs = %v, want 5", cfg.Deploy.ExtraManagedPolicyARNs)
+	}
+	if len(cfg.Deploy.ExtraDeployManagedPolicyARNs) != 5 {
+		t.Errorf("ExtraDeployManagedPolicyARNs = %v, want 5", cfg.Deploy.ExtraDeployManagedPolicyARNs)
+	}
 }
 
 func TestDeployExtraDeployPoliciesDefaultEmpty(t *testing.T) {

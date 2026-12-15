@@ -53,6 +53,18 @@ A write failure exits 4 and keeps the AWS error, naming only the store kind and 
 
 `tofuops state restore` and `tofuops lock release` require a typed confirmation of the environment name before any AWS call. In an interactive terminal the command prompts for it; a mismatch or an empty answer fails with `approval aborted: expected "dev"` and exit 2. In a non-interactive shell set both `--confirm=<env>` and `TOFUOPS_ALLOW_DESTROY=1`; without the environment variable the command fails with `destructive operation requires a TTY confirmation or TOFUOPS_ALLOW_DESTROY=1 with --confirm=<resource>`, and with only the variable it still requires a matching `--confirm`. Nothing was changed and no mutating AWS call was issued. See [security.md](security.md#the-approval-contract) for the full approval contract and [commands.md](commands.md#state-restore) for the restore flow.
 
+## teardown refused without confirmation
+
+`tofuops teardown` requires typed confirmation of the exact state bucket name before any delete. A mismatched `--confirm=<value>` fails with `--confirm="<value>" does not equal the state bucket "<bucket>"` and exit 2 before any AWS call. In an interactive terminal the command prompts for the bucket name; a mismatch or empty answer fails with `approval aborted: expected "<bucket>"` and exit 2. In a non-interactive shell set both `--confirm=<bucket>` and `TOFUOPS_ALLOW_DESTROY=1`; without the environment variable it fails with `destructive operation requires a TTY confirmation or TOFUOPS_ALLOW_DESTROY=1 with --confirm=<resource>` and lists nothing, and with only the variable it still requires a matching `--confirm`. No version and no bucket was deleted. See [security.md](security.md#teardown) for the full contract and recovery procedure and [commands.md](commands.md#teardown) for the flow.
+
+## the AWS credentials belong to another account
+
+`tofuops teardown` compares `STS.CallerIdentity.Account` with `account_id` before listing the state bucket and exits 2 naming both accounts on mismatch, so no listing, backup or delete is issued. Use credentials for the configured account, or fix `account_id` in `tofuops.yaml` and re-run.
+
+## teardown backup failed
+
+`tofuops teardown` exits 4 with the download or write error and issues zero delete calls when any version cannot be downloaded or a backup file cannot be written. The partial `<bucket>-teardown-<timestamp>` directory remains for inspection and has no complete `index.json`. Fix the AWS or filesystem failure (for example missing `s3:GetObject`, a full disk or an unwritable `TOFUOPS_BACKUP_DIR`) and re-run; nothing was deleted.
+
 ## state object <key> is empty
 
 The state object exists in S3 but its body is zero bytes. `state backup` and `state restore` refuse to write an empty backup or restore empty content (`state object <key> is empty`, exit 4), so no manifest and no new version is created. Check the bucket version history with `tofuops state list --config tofuops.yaml --env dev` and restore a non-empty version instead.

@@ -608,14 +608,18 @@ func TestPolicyNamesComeFromConfig(t *testing.T) {
 	}
 }
 
-func TestRequiredManagedPoliciesDeduplicatesExtras(t *testing.T) {
-	cfg := docConfig(t, "deploy:\n  extra_managed_policy_arns:\n    - arn:aws:iam::454334563305:policy/extra\n    - arn:aws:iam::454334563305:policy/extra\n")
-	got := requiredManagedPolicies(cfg)
-	want := []string{
-		"arn:aws:iam::aws:policy/ReadOnlyAccess",
-		"arn:aws:iam::454334563305:policy/extra",
+func TestRequiredPlanAndDeployManagedPoliciesDeduplicateExtras(t *testing.T) {
+	shared := "arn:aws:iam::454334563305:policy/extra"
+	deployOnly := "arn:aws:iam::454334563305:policy/deploy-only"
+	cfg := docConfig(t, "deploy:\n"+
+		"  extra_managed_policy_arns:\n    - "+shared+"\n    - "+shared+"\n"+
+		"  extra_deploy_managed_policy_arns:\n    - "+deployOnly+"\n    - "+shared+"\n")
+	planWant := []string{"arn:aws:iam::aws:policy/ReadOnlyAccess", shared}
+	if got := RequiredPlanManagedPolicies(cfg); !slices.Equal(got, planWant) {
+		t.Errorf("RequiredPlanManagedPolicies = %v, want %v", got, planWant)
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("requiredManagedPolicies = %v, want %v", got, want)
+	deployWant := []string{"arn:aws:iam::aws:policy/ReadOnlyAccess", shared, deployOnly}
+	if got := RequiredDeployManagedPolicies(cfg); !slices.Equal(got, deployWant) {
+		t.Errorf("RequiredDeployManagedPolicies = %v, want %v", got, deployWant)
 	}
 }

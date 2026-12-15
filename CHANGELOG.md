@@ -22,6 +22,7 @@ All notable changes to this project are documented in this file. The format foll
 - CI `docs` job and the pre-commit `docs-gate` hook that fail a pull request when a document drifts from the binary.
 - `tofuops setup` fills the audit record `actions` field with one `<verb> <step> <resource>` entry per reported action in report order, including the planned actions of a dry run and the completed actions plus the `failed` entry of a failed run, without recording any detail or secret value.
 - `tofuops run plan` and `tofuops run apply` stream the complete raw OpenTofu stdout and stderr in text mode before their summary lines, expose an agent-ready `--json` document with `ok`, optional `error`, parsed `diagnostics` and raw `output` (also on tofu failures), and parse OpenTofu `Error:`/`Warning:` blocks in `internal/runner/diagnostics.go`.
+- `deploy.extra_deploy_managed_policy_arns` in `tofuops.yaml`: extra managed policies attached only to the deploy roles (`<project>-tofu-deploy-<env>`), while `deploy.extra_managed_policy_arns` keeps applying to both roles; `tofuops setup` attaches each role's declared set and `ID-006` compares each role against its own expected set so configured attachments are not reported as foreign.
 
 ### Changed
 

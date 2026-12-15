@@ -400,17 +400,24 @@ func statementSortKey(raw any) string {
 	return sid + "\x00" + string(encoded)
 }
 
-// RequiredManagedPolicies returns the managed policies attached to both roles:
-// ReadOnlyAccess plus the configured extras, deduplicated in order.
-func RequiredManagedPolicies(cfg *config.Config) []string {
-	return requiredManagedPolicies(cfg)
+// RequiredPlanManagedPolicies returns the managed policies attached to the plan
+// role: ReadOnlyAccess plus deploy.extra_managed_policy_arns, deduplicated in
+// order.
+func RequiredPlanManagedPolicies(cfg *config.Config) []string {
+	return dedupePolicies(append([]string{readOnlyAccessPolicyARN}, cfg.Deploy.ExtraManagedPolicyARNs...))
 }
 
-// requiredManagedPolicies returns the managed policies attached to both roles:
-// ReadOnlyAccess plus the configured extras, deduplicated in order.
-func requiredManagedPolicies(cfg *config.Config) []string {
-	required := []string{readOnlyAccessPolicyARN}
-	for _, arn := range cfg.Deploy.ExtraManagedPolicyARNs {
+// RequiredDeployManagedPolicies returns the managed policies attached to every
+// deploy role: ReadOnlyAccess plus deploy.extra_managed_policy_arns and
+// deploy.extra_deploy_managed_policy_arns, deduplicated in order.
+func RequiredDeployManagedPolicies(cfg *config.Config) []string {
+	return dedupePolicies(append(RequiredPlanManagedPolicies(cfg), cfg.Deploy.ExtraDeployManagedPolicyARNs...))
+}
+
+// dedupePolicies removes empty and duplicate ARNs, preserving order.
+func dedupePolicies(arns []string) []string {
+	required := make([]string, 0, len(arns))
+	for _, arn := range arns {
 		if arn == "" || slices.Contains(required, arn) {
 			continue
 		}

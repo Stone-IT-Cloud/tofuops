@@ -219,10 +219,12 @@ type foreignPolicyIssue struct {
 	detail   string
 }
 
-// managedRole is one role and the inline policy name tofuops owns.
+// managedRole is one role, the inline policy name tofuops owns and the managed
+// policies the configuration declares for it.
 type managedRole struct {
-	name          string
-	managedInline string
+	name            string
+	managedInline   string
+	allowedAttached []string
 }
 
 // checkForeignPolicies warns about inline or attached policies tofuops does not
@@ -243,11 +245,16 @@ func managedRoleNames(env *Env) []managedRole {
 	cfg := env.Cfg
 	envs := scopedEnvs(cfg, env.Env)
 	roles := make([]managedRole, 0, len(envs)+1)
-	roles = append(roles, managedRole{name: cfg.PlanRoleName(), managedInline: cfg.PlanPolicyName()})
+	roles = append(roles, managedRole{
+		name:            cfg.PlanRoleName(),
+		managedInline:   cfg.PlanPolicyName(),
+		allowedAttached: backend.RequiredPlanManagedPolicies(cfg),
+	})
 	for _, name := range envs {
 		roles = append(roles, managedRole{
-			name:          cfg.DeployRoleName(name),
-			managedInline: cfg.DeployPolicyName(),
+			name:            cfg.DeployRoleName(name),
+			managedInline:   cfg.DeployPolicyName(),
+			allowedAttached: backend.RequiredDeployManagedPolicies(cfg),
 		})
 	}
 	return roles
@@ -257,9 +264,8 @@ func managedRoleNames(env *Env) []managedRole {
 // policies. A port error is returned as a FAIL finding.
 func collectForeignPolicies(ctx context.Context, env *Env, check Check) ([]foreignPolicyIssue, *Finding) {
 	var issues []foreignPolicyIssue
-	allowedAttached := backend.RequiredManagedPolicies(env.Cfg)
 	for _, role := range managedRoleNames(env) {
-		issue, err := scanRolePolicies(ctx, env, role, allowedAttached)
+		issue, err := scanRolePolicies(ctx, env, role)
 		if err != nil {
 			return nil, portFailure(check, "role:"+role.name, err)
 		}
@@ -271,8 +277,7 @@ func collectForeignPolicies(ctx context.Context, env *Env, check Check) ([]forei
 }
 
 // scanRolePolicies inspects one role's inline and attached policies.
-func scanRolePolicies(ctx context.Context, env *Env, role managedRole,
-	allowedAttached []string) (*foreignPolicyIssue, error) {
+func scanRolePolicies(ctx context.Context, env *Env, role managedRole) (*foreignPolicyIssue, error) {
 	iam := env.Ports.IAM()
 	inline, err := iam.ListRolePolicies(ctx, role.name)
 	if err != nil {
@@ -289,7 +294,7 @@ func scanRolePolicies(ctx context.Context, env *Env, role managedRole,
 		return nil, err
 	}
 	foreignInline := unmanagedStrings(inline, []string{role.managedInline})
-	foreignAttached := unmanagedStrings(attached, allowedAttached)
+	foreignAttached := unmanagedStrings(attached, role.allowedAttached)
 	if len(foreignInline) == 0 && len(foreignAttached) == 0 {
 		return nil, nil
 	}

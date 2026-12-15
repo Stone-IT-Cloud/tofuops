@@ -37,6 +37,12 @@ github:
   org: Stone-IT-Cloud
   repo: tofuops
 
+deploy:
+  extra_managed_policy_arns:
+    - arn:aws:iam::123456789012:policy/read-only-extras
+  extra_deploy_managed_policy_arns:
+    - arn:aws:iam::123456789012:policy/deploy-extras
+
 repo:
   tf_dir: tf
   tfvars_dir: envs
@@ -69,12 +75,13 @@ repo:
 | `github.oidc_provider_arn` | string | no | empty | empty or `^arn:aws:iam::\d{12}:oidc-provider/` |
 | `deploy.permissions_boundary_arn` | string | no | empty | empty or an ARN |
 | `deploy.extra_managed_policy_arns` | []string | no | empty | each an ARN |
+| `deploy.extra_deploy_managed_policy_arns` | []string | no | empty | each an ARN |
 | `repo.tf_dir` | string | no | `tf` | non-empty |
 | `repo.tfvars_dir` | string | no | `envs` | non-empty, relative to `tf_dir` |
 | `repo.pre_commit.tflint_config` | string | no | `.tflint.hcl` | non-empty |
 | `repo.min_tofu_version` | string | no | `1.13.0` | semver `MAJOR.MINOR.PATCH` |
 
-An ARN matches `^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:\d{12}:.+$`. The `backups` section bounds the local state backups kept under the backup root: defaults apply when the section or a field is absent, `keep_last: 0` disables only the count bound and `max_age_days: 0` disables only the age bound, and `keep_last: 0` together with `max_age_days: 0` is rejected because it would mean no retention at all. Every backup pair older than both bounds is pruned after each successful backup; [security.md](security.md#fail-closed-state-backup) states exactly what is kept and never pruned.
+An ARN matches `^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:\d{12}:.+$`. `deploy.extra_managed_policy_arns` is attached to both the plan role and every deploy role, while `deploy.extra_deploy_managed_policy_arns` is attached only to the deploy roles (`<project>-tofu-deploy-<env>`) so the plan role can stay read-only; both lists are deduplicated in order on top of `ReadOnlyAccess`. The `backups` section bounds the local state backups kept under the backup root: defaults apply when the section or a field is absent, `keep_last: 0` disables only the count bound and `max_age_days: 0` disables only the age bound, and `keep_last: 0` together with `max_age_days: 0` is rejected because it would mean no retention at all. Every backup pair older than both bounds is pruned after each successful backup; [security.md](security.md#fail-closed-state-backup) states exactly what is kept and never pruned.
 
 ## Derived names
 

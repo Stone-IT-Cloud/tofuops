@@ -47,16 +47,17 @@ type registry map[string]Command
 // commandRegistry returns a fresh registry holding every registered command.
 func commandRegistry() registry {
 	return registry{
-		"version":  versionCommand(),
-		"check":    checkCommand(),
-		"import":   importCommand(),
-		"setup":    setupCommand(),
-		"env":      envCommand(),
-		"secrets":  secretsCommand(),
-		"state":    stateCommand(),
-		"lock":     lockCommand(),
-		"teardown": teardownCommand(),
-		"run":      runCommandGroup(),
+		"version":   versionCommand(),
+		"check":     checkCommand(),
+		"import":    importCommand(),
+		"precommit": precommitCommand(),
+		"setup":     setupCommand(),
+		"env":       envCommand(),
+		"secrets":   secretsCommand(),
+		"state":     stateCommand(),
+		"lock":      lockCommand(),
+		"teardown":  teardownCommand(),
+		"run":       runCommandGroup(),
 	}
 }
 

@@ -175,6 +175,56 @@ JSON output:
 {"schema_version":1,"blocks":1,"review_blocks":0,"written_path":"tf/imports.tf","dry_run":false}
 ```
 
+## precommit install
+
+Write or compare the shared `.pre-commit-config.yaml` template — pinned pre-commit-hooks v5.0.0, pre-commit-terraform v1.108.1 and pre-commit-trivy v0.18.0 with `--hook-config=--tf-path=tofu` and the configured tflint path — and install the `pre-commit` and `commit-msg` git hooks, so every repository runs the same OpenTofu hook set.
+
+```bash
+tofuops precommit install [--repo <path>] [--config tofuops.yaml] [--check] [--force] \
+                          [--with-linters] [--no-install-hook] [--json]
+```
+
+Flags:
+
+- `--repo <path>` — path to the OpenTofu repository; defaults to the current directory.
+- `--config <path>` — optional `tofuops.yaml` read only for `repo.pre_commit.tflint_config`; without it the template renders `.tflint.hcl`.
+- `--check` — compare `.pre-commit-config.yaml` with the template, print `up to date` and exit 0 when equal; on a missing or drifted file exit 1 naming the first missing hook or changed revision; writes nothing and installs no hook.
+- `--force` — back up an existing drifted file to `.pre-commit-config.yaml.bak` and replace it; without it a drifted file is refused with exit 2 after printing the unified diff.
+- `--with-linters` — add the optional adrienverge/yamllint v1.35.1 and igorshubovych/markdownlint-cli v0.42.0 repositories.
+- `--no-install-hook` — skip `pre-commit install --hook-type pre-commit --hook-type commit-msg`.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on written, unchanged, updated or a `--check` match, including when the `pre-commit` binary is absent (a warning goes to stderr and the file is still written); 1 when `--check` finds a missing or drifted file; 2 when an existing file differs without `--force`, a positional argument is passed or `--config` is invalid; 4 on an IO error or when `pre-commit install` fails.
+
+An existing file equal to the template is left untouched (`action: "unchanged"`, no write). `--check` never writes and installs no hook. `precommit install` is a local file operation: it makes no AWS call and appends no audit record.
+
+Text output: `<action> <path>`, or `up to date` under `--check`.
+
+JSON output:
+
+```json
+{"schema_version":1,"path":".pre-commit-config.yaml","action":"written","hook_install":"installed","check":false}
+```
+
+`hook_install` is `installed`, `not_requested` (with `--no-install-hook` or `--check`) or `skipped (pre-commit not found on PATH)`.
+
+## precommit template
+
+Print the rendered `.pre-commit-config.yaml` template to stdout without creating or modifying any file, so you can review the pinned hook set or pipe it into another repository.
+
+```bash
+tofuops precommit template [--tflint-config <path>] [--with-linters]
+```
+
+Flags:
+
+- `--tflint-config <path>` — tflint configuration path rendered into the `terraform_tflint` hook as `--args=--config=__GIT_WORKING_DIR__/<path>`; defaults to `.tflint.hcl`.
+- `--with-linters` — add the optional adrienverge/yamllint v1.35.1 and igorshubovych/markdownlint-cli v0.42.0 repositories.
+
+Exit codes: 0 on success; 2 when a positional argument is passed or the template cannot be rendered; 4 when stdout cannot be written.
+
+The output is deterministic YAML (LF, trailing newline, no timestamps) with `default_install_hook_types: [pre-commit, commit-msg]` and the generated-file comment; every repository revision is pinned as a constant in the template owner.
+
 ## version
 
 Print the version, the commit and the build date of the binary you are running, so you can confirm which release you have before scripting it or reporting a problem.

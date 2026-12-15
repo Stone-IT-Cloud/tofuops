@@ -42,6 +42,6 @@ This table lists every check `tofuops check` runs, its severity, the condition t
 | REPO-005 | FAIL | `envs/<env>.tfvars` missing, or `stack`/`env` attribute present and ≠ `<env>` | run `tofuops env scaffold --env <env>` or fix the `stack` value |
 | REPO-006 | FAIL | `tofu` binary missing or older than `repo.min_tofu_version` | install OpenTofu matching `repo.min_tofu_version` and re-run `tofuops check` |
 | REPO-007 | WARN | plan file older than 24h under `.tofuops/plans/` | delete the stale plan files or re-run `tofuops run plan` |
-| REPO-008 | WARN | `.pre-commit-config.yaml` missing or differs from the embedded template (presence-only comparison: template comparison available after #13) | create `.pre-commit-config.yaml` from the repository template (template comparison available after #13) |
+| REPO-008 | WARN | `.pre-commit-config.yaml` missing or differs from the embedded template | tofuops precommit install --repo . |
 | REPO-009 | WARN | parsed repo has no `encryption { state … plan … }` block | add an `encryption { state { … } plan { … } }` block to the repository |
 | AUD-001 | FAIL | audit log path not writable (`audit.Probe`) | set `TOFUOPS_AUDIT_LOG` to a writable path or fix the audit log permissions |

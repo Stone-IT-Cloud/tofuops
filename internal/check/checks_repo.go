@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/hclrepo"
+	"github.com/Stone-IT-Cloud/tofuops/internal/precommit"
 )
 
 // repoRoot returns the repository root recorded on env.
@@ -217,22 +218,26 @@ func stalePlanFiles(dir string, entries []fs.DirEntry) []string {
 	return stale
 }
 
-// checkRepoPreCommit performs the presence-only pre-commit comparison.
+// checkRepoPreCommit compares .pre-commit-config.yaml with the embedded template.
 func checkRepoPreCommit(_ context.Context, env *Env, check Check) *Finding {
 	root := repoRoot(env)
 	if root == "" {
 		return nil
 	}
-	path := filepath.Join(root, ".pre-commit-config.yaml")
-	if _, err := os.Stat(path); err != nil {
-		observed := "missing (template comparison available after #13)"
-		if !errors.Is(err, fs.ErrNotExist) {
-			observed = err.Error() + " (template comparison available after #13)"
-		}
-		return failure(check, ".pre-commit-config.yaml", observed,
-			"present (template comparison available after #13)")
+	status, err := precommit.CheckStatus(root, env.Cfg)
+	if err != nil {
+		return failure(check, ".pre-commit-config.yaml", err.Error(),
+			"matches the embedded pre-commit template")
 	}
-	return nil
+	if status.Matches {
+		return nil
+	}
+	observed := "missing"
+	if status.Exists {
+		observed = "drifted: " + status.Detail
+	}
+	return failure(check, ".pre-commit-config.yaml", observed,
+		"matches the embedded pre-commit template")
 }
 
 // checkRepoEncryption requires an encryption block with state and plan.

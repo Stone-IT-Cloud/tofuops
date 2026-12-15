@@ -3,6 +3,7 @@ package fakes
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi"
 )
@@ -39,10 +40,27 @@ func (f *FakeKMS) SeedAlias(alias, keyID string) {
 	f.aliases[alias] = keyID
 }
 
-// KeyRotationEnabled reports whether EnableKeyRotation reached keyID.
+// SeedKeyRotation sets the rotation state of a key without recording a call.
+func (f *FakeKMS) SeedKeyRotation(keyID string, enabled bool) {
+	if stored, ok := f.keys[keyID]; ok {
+		stored.rotation = enabled
+	}
+}
+
+// KeyRotationEnabled reports whether rotation is on for keyID.
 func (f *FakeKMS) KeyRotationEnabled(keyID string) bool {
 	stored, ok := f.keys[keyID]
 	return ok && stored.rotation
+}
+
+// KeyPolicy returns the stored policy document of a key without recording a
+// call, or an empty string when none is stored.
+func (f *FakeKMS) KeyPolicy(keyID, policyName string) string {
+	stored, ok := f.keys[keyID]
+	if !ok {
+		return ""
+	}
+	return stored.policies[policyName]
 }
 
 // KeyTags returns the tags TagResource and CreateKey stored on a key.
@@ -81,9 +99,24 @@ func (f *FakeKMS) CreateKey(ctx context.Context, description string, spec awsapi
 		Description: description,
 		Spec:        spec,
 		Enabled:     true,
+		KeyState:    "Enabled",
 	}
 	f.keys[keyID] = &fakeKey{meta: meta, policies: map[string]string{}, tags: copyTags(tags)}
 	return meta, nil
+}
+
+// EnableKey turns a disabled key back on.
+func (f *FakeKMS) EnableKey(ctx context.Context, keyID string) error {
+	f.Record("EnableKey", keyID)
+	if err := f.injected("EnableKey"); err != nil {
+		return err
+	}
+	stored, err := f.key(keyID)
+	if err != nil {
+		return err
+	}
+	stored.meta.Enabled = true
+	return nil
 }
 
 // EnableKeyRotation turns rotation on for a key.
@@ -98,6 +131,33 @@ func (f *FakeKMS) EnableKeyRotation(ctx context.Context, keyID string) error {
 	}
 	stored.rotation = true
 	return nil
+}
+
+// GetKeyRotationStatus reports whether rotation is on for a key.
+func (f *FakeKMS) GetKeyRotationStatus(ctx context.Context, keyID string) (bool, error) {
+	f.Record("GetKeyRotationStatus", keyID)
+	if err := f.injected("GetKeyRotationStatus"); err != nil {
+		return false, err
+	}
+	stored, err := f.key(keyID)
+	if err != nil {
+		return false, err
+	}
+	return stored.rotation, nil
+}
+
+// ListKeys returns the sorted IDs of every stored key.
+func (f *FakeKMS) ListKeys(ctx context.Context) ([]string, error) {
+	f.Record("ListKeys")
+	if err := f.injected("ListKeys"); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(f.keys))
+	for id := range f.keys {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
 
 // GetAlias returns the key ID an alias points to.

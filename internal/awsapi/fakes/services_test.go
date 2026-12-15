@@ -55,8 +55,14 @@ func TestFakeKMSMissingResourcesAreNotFound(t *testing.T) {
 	if _, err := fake.GetKeyPolicy(ctx, "missing", "default"); !errors.Is(err, awsapi.ErrNotFound) {
 		t.Errorf("GetKeyPolicy on a missing key = %v, want ErrNotFound", err)
 	}
+	if err := fake.EnableKey(ctx, "missing"); !errors.Is(err, awsapi.ErrNotFound) {
+		t.Errorf("EnableKey on a missing key = %v, want ErrNotFound", err)
+	}
 	if err := fake.EnableKeyRotation(ctx, "missing"); !errors.Is(err, awsapi.ErrNotFound) {
 		t.Errorf("EnableKeyRotation on a missing key = %v, want ErrNotFound", err)
+	}
+	if _, err := fake.GetKeyRotationStatus(ctx, "missing"); !errors.Is(err, awsapi.ErrNotFound) {
+		t.Errorf("GetKeyRotationStatus on a missing key = %v, want ErrNotFound", err)
 	}
 }
 
@@ -126,8 +132,8 @@ func TestFakeKMSRecordsEveryPortMethod(t *testing.T) {
 	fake.Reset()
 
 	steps := kmsRecorderSteps(fake, key.KeyID)
-	if len(steps) != 8 {
-		t.Fatalf("the recorder test covers %d methods, want the 8 of KMSAPI", len(steps))
+	if len(steps) != 11 {
+		t.Fatalf("the recorder test covers %d methods, want the 11 of KMSAPI", len(steps))
 	}
 	assertOneCallPerStep(t, &fake.Recorder, steps)
 }
@@ -138,7 +144,10 @@ func kmsRecorderSteps(fake *fakes.FakeKMS, keyID string) []recorderStep {
 	return []recorderStep{
 		{"DescribeKey", func() error { _, err := fake.DescribeKey(ctx, keyID); return err }},
 		{"CreateKey", func() error { _, err := fake.CreateKey(ctx, "second", awsapi.KeySpecSymmetricDefault, nil); return err }},
+		{"EnableKey", func() error { return fake.EnableKey(ctx, keyID) }},
 		{"EnableKeyRotation", func() error { return fake.EnableKeyRotation(ctx, keyID) }},
+		{"GetKeyRotationStatus", func() error { _, err := fake.GetKeyRotationStatus(ctx, keyID); return err }},
+		{"ListKeys", func() error { _, err := fake.ListKeys(ctx); return err }},
 		{"GetAlias", func() error { _, err := fake.GetAlias(ctx, "alias/seed"); return err }},
 		{"PutAlias", func() error { return fake.PutAlias(ctx, "alias/other", keyID) }},
 		{"GetKeyPolicy", func() error { _, err := fake.GetKeyPolicy(ctx, keyID, "default"); return err }},
@@ -316,6 +325,9 @@ func TestFakeDynamoMissingTableIsNotFound(t *testing.T) {
 	if err := fake.PutDeletionProtection(ctx, "missing", true); !errors.Is(err, awsapi.ErrNotFound) {
 		t.Errorf("PutDeletionProtection on a missing table = %v, want ErrNotFound", err)
 	}
+	if _, err := fake.DescribePITR(ctx, "missing"); !errors.Is(err, awsapi.ErrNotFound) {
+		t.Errorf("DescribePITR on a missing table = %v, want ErrNotFound", err)
+	}
 }
 
 func TestFakeDynamoTableLifecycle(t *testing.T) {
@@ -357,12 +369,13 @@ func TestFakeDynamoRecordsEveryPortMethod(t *testing.T) {
 
 	steps := []recorderStep{
 		{"DescribeTable", func() error { _, err := fake.DescribeTable(ctx, "tofuops-locks"); return err }},
+		{"DescribePITR", func() error { _, err := fake.DescribePITR(ctx, "tofuops-locks"); return err }},
 		{"CreateTable", func() error { _, err := fake.CreateTable(ctx, awsapi.Table{Name: "second"}); return err }},
 		{"EnablePITR", func() error { return fake.EnablePITR(ctx, "tofuops-locks") }},
 		{"PutDeletionProtection", func() error { return fake.PutDeletionProtection(ctx, "tofuops-locks", true) }},
 	}
-	if len(steps) != 4 {
-		t.Fatalf("the recorder test covers %d methods, want the 4 of DynamoAPI", len(steps))
+	if len(steps) != 5 {
+		t.Fatalf("the recorder test covers %d methods, want the 5 of DynamoAPI", len(steps))
 	}
 	assertOneCallPerStep(t, &fake.Recorder, steps)
 }

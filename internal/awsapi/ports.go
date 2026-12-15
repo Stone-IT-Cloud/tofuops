@@ -75,8 +75,14 @@ type KMSAPI interface {
 	DescribeKey(ctx context.Context, keyID string) (KeyMetadata, error)
 	// CreateKey creates a key with the given description, spec and tags.
 	CreateKey(ctx context.Context, description string, spec KeySpec, tags map[string]string) (KeyMetadata, error)
+	// EnableKey turns a disabled key back on.
+	EnableKey(ctx context.Context, keyID string) error
 	// EnableKeyRotation turns automatic rotation on for a key.
 	EnableKeyRotation(ctx context.Context, keyID string) error
+	// GetKeyRotationStatus reports whether automatic rotation is on.
+	GetKeyRotationStatus(ctx context.Context, keyID string) (bool, error)
+	// ListKeys returns the IDs of every KMS key of the account and region.
+	ListKeys(ctx context.Context) ([]string, error)
 	// GetAlias returns the key ID an alias points to, or ErrNotFound.
 	GetAlias(ctx context.Context, alias string) (string, error)
 	// PutAlias points the alias at keyID, creating it or moving it.
@@ -125,6 +131,9 @@ type IAMAPI interface {
 type DynamoAPI interface {
 	// DescribeTable returns the table description, or ErrNotFound.
 	DescribeTable(ctx context.Context, tableName string) (Table, error)
+	// DescribePITR reports whether point-in-time recovery is enabled, or
+	// ErrNotFound when the table does not exist.
+	DescribePITR(ctx context.Context, tableName string) (bool, error)
 	// CreateTable creates the lock table and returns its description.
 	CreateTable(ctx context.Context, table Table) (Table, error)
 	// EnablePITR turns point-in-time recovery on for a table.

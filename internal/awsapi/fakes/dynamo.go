@@ -27,7 +27,7 @@ type fakeTable struct {
 // SeedTable stores a table description without recording a call.
 func (f *FakeDynamo) SeedTable(table awsapi.Table) {
 	f.ensure()
-	f.tables[table.Name] = &fakeTable{table: table}
+	f.tables[table.Name] = &fakeTable{table: table, pitr: table.PITREnabled}
 }
 
 // PITREnabled reports whether EnablePITR reached the table.
@@ -47,6 +47,19 @@ func (f *FakeDynamo) DescribeTable(ctx context.Context, tableName string) (awsap
 		return awsapi.Table{}, err
 	}
 	return stored.table, nil
+}
+
+// DescribePITR reports whether point-in-time recovery is enabled on a table.
+func (f *FakeDynamo) DescribePITR(ctx context.Context, tableName string) (bool, error) {
+	f.Record("DescribePITR", tableName)
+	if err := f.injected("DescribePITR"); err != nil {
+		return false, err
+	}
+	stored, err := f.table(tableName)
+	if err != nil {
+		return false, err
+	}
+	return stored.pitr, nil
 }
 
 // CreateTable creates an ACTIVE table with the ARN of the fake account.
@@ -77,6 +90,7 @@ func (f *FakeDynamo) EnablePITR(ctx context.Context, tableName string) error {
 		return err
 	}
 	stored.pitr = true
+	stored.table.PITREnabled = true
 	return nil
 }
 

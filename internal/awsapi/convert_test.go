@@ -243,12 +243,13 @@ func TestKeyMetadataFromSDK(t *testing.T) {
 	key := keyMetadataFromSDK(&kmstypes.KeyMetadata{
 		KeyId: aws.String("key-1"), Arn: aws.String("arn:aws:kms:us-east-1:111122223333:key/key-1"),
 		Description: aws.String("tofuops state"), KeySpec: kmstypes.KeySpecSymmetricDefault, Enabled: true,
+		KeyState: kmstypes.KeyStateEnabled,
 	})
 	if key.KeyID != "key-1" || key.ARN == "" {
 		t.Fatalf("keyMetadataFromSDK = %+v, want an id and an ARN", key)
 	}
-	if key.Description != "tofuops state" || key.Spec != KeySpecSymmetricDefault || !key.Enabled {
-		t.Errorf("keyMetadataFromSDK = %+v, want the description, spec and enabled flag", key)
+	if key.Description != "tofuops state" || key.Spec != KeySpecSymmetricDefault || !key.Enabled || key.KeyState != "Enabled" {
+		t.Errorf("keyMetadataFromSDK = %+v, want the description, spec, enabled flag and state", key)
 	}
 }
 
@@ -289,6 +290,25 @@ func TestTableFromSDK(t *testing.T) {
 	}
 	if table.KMSKeyARN != "arn:aws:kms:us-east-1:111122223333:key/key-1" {
 		t.Errorf("tableFromSDK lost the KMS key: %+v", table)
+	}
+}
+
+func TestPITREnabledFromSDK(t *testing.T) {
+	enabled := &dynamotypes.ContinuousBackupsDescription{
+		PointInTimeRecoveryDescription: &dynamotypes.PointInTimeRecoveryDescription{
+			PointInTimeRecoveryStatus: dynamotypes.PointInTimeRecoveryStatusEnabled,
+		},
+	}
+	if !pitrEnabledFromSDK(enabled) {
+		t.Error("pitrEnabledFromSDK(enabled) = false, want true")
+	}
+	disabled := &dynamotypes.ContinuousBackupsDescription{
+		PointInTimeRecoveryDescription: &dynamotypes.PointInTimeRecoveryDescription{
+			PointInTimeRecoveryStatus: dynamotypes.PointInTimeRecoveryStatusDisabled,
+		},
+	}
+	if pitrEnabledFromSDK(disabled) || pitrEnabledFromSDK(nil) {
+		t.Error("pitrEnabledFromSDK(disabled/nil) = true, want false")
 	}
 }
 

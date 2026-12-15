@@ -471,10 +471,45 @@ func (k *RealKMS) CreateKey(ctx context.Context, description string, spec KeySpe
 	return keyMetadataFromSDK(out.KeyMetadata), nil
 }
 
+// EnableKey turns a disabled key back on.
+func (k *RealKMS) EnableKey(ctx context.Context, keyID string) error {
+	_, err := k.client.EnableKey(ctx, &kms.EnableKeyInput{KeyId: aws.String(keyID)})
+	return opError("kms EnableKey", keyID, err)
+}
+
 // EnableKeyRotation turns automatic rotation on for a key.
 func (k *RealKMS) EnableKeyRotation(ctx context.Context, keyID string) error {
 	_, err := k.client.EnableKeyRotation(ctx, &kms.EnableKeyRotationInput{KeyId: aws.String(keyID)})
 	return opError("kms EnableKeyRotation", keyID, err)
+}
+
+// GetKeyRotationStatus reports whether automatic rotation is on for a key.
+func (k *RealKMS) GetKeyRotationStatus(ctx context.Context, keyID string) (bool, error) {
+	out, err := k.client.GetKeyRotationStatus(ctx, &kms.GetKeyRotationStatusInput{KeyId: aws.String(keyID)})
+	if err != nil {
+		return false, opError("kms GetKeyRotationStatus", keyID, err)
+	}
+	return out.KeyRotationEnabled, nil
+}
+
+// ListKeys returns the sorted IDs of every KMS key of the account and region.
+func (k *RealKMS) ListKeys(ctx context.Context) ([]string, error) {
+	input := &kms.ListKeysInput{}
+	var ids []string
+	for {
+		page, err := k.client.ListKeys(ctx, input)
+		if err != nil {
+			return nil, opError("kms ListKeys", "", err)
+		}
+		for _, key := range page.Keys {
+			ids = append(ids, aws.ToString(key.KeyId))
+		}
+		if page.NextMarker == nil {
+			slices.Sort(ids)
+			return ids, nil
+		}
+		input.Marker = page.NextMarker
+	}
 }
 
 // GetAlias returns the key ID an alias points to. KMS has no GetAlias operation,
@@ -748,6 +783,15 @@ func (d *RealDynamo) DescribeTable(ctx context.Context, tableName string) (Table
 		return Table{}, opError("dynamodb DescribeTable", tableName, err)
 	}
 	return tableFromSDK(out.Table), nil
+}
+
+// DescribePITR reports whether point-in-time recovery is enabled on a table.
+func (d *RealDynamo) DescribePITR(ctx context.Context, tableName string) (bool, error) {
+	out, err := d.client.DescribeContinuousBackups(ctx, &dynamodb.DescribeContinuousBackupsInput{TableName: aws.String(tableName)})
+	if err != nil {
+		return false, opError("dynamodb DescribeContinuousBackups", tableName, err)
+	}
+	return pitrEnabledFromSDK(out.ContinuousBackupsDescription), nil
 }
 
 // CreateTable creates the on-demand lock table tofuops expects, with SSE when a

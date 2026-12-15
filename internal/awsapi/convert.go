@@ -322,6 +322,7 @@ func keyMetadataFromSDK(meta *kmstypes.KeyMetadata) KeyMetadata {
 		Description: aws.ToString(meta.Description),
 		Spec:        KeySpec(meta.KeySpec),
 		Enabled:     meta.Enabled,
+		KeyState:    string(meta.KeyState),
 	}
 }
 
@@ -396,6 +397,14 @@ func tableFromSDK(description *dynamotypes.TableDescription) Table {
 		out.KMSKeyARN = aws.ToString(description.SSEDescription.KMSMasterKeyArn)
 	}
 	return out
+}
+
+// pitrEnabledFromSDK reads the point-in-time recovery status of a table.
+func pitrEnabledFromSDK(description *dynamotypes.ContinuousBackupsDescription) bool {
+	if description == nil || description.PointInTimeRecoveryDescription == nil {
+		return false
+	}
+	return description.PointInTimeRecoveryDescription.PointInTimeRecoveryStatus == dynamotypes.PointInTimeRecoveryStatusEnabled
 }
 
 // attributeType finds the scalar type of one attribute of a table.

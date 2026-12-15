@@ -308,6 +308,43 @@ JSON output:
 {"schema_version":1,"env":"dev","from_version_id":"v1","new_version_id":"v3","backup_path":".tofuops/backups/linia/dev/20260102T150405.000000000Z-v2.tfstate","sha256":"<hex>"}
 ```
 
+## teardown
+
+Back up every version of the state bucket, then delete every version and the bucket itself behind the approval gate, leaving IAM roles, the OIDC provider and KMS keys untouched.
+
+```bash
+tofuops teardown --config tofuops.yaml --confirm=<bucket> [--dry-run] [--json]
+```
+
+Flags:
+
+- `--config <path>` — path to `tofuops.yaml`; defaults to `tofuops.yaml` in the working directory.
+- `--confirm <bucket>` — confirm the teardown with the exact state bucket name (`state.bucket`, or the derived `<project>-tfstate-<account_id>`). A mismatched value exits 2 before any AWS call; a non-interactive run also needs `TOFUOPS_ALLOW_DESTROY=1`.
+- `--dry-run` — list the versions, print the counts and the backup path that would be used, and download, write and delete nothing.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on a completed teardown, including an empty bucket and `--dry-run`; 2 when the configuration is invalid, `--confirm` does not equal the bucket name, the approval gate refuses the run, or the credentials belong to another AWS account than `account_id`; 4 on an AWS read, backup write or delete error, including a download failure (no delete call is issued and the partial backup directory remains).
+
+`teardown` verifies the AWS account with `CallerIdentity` before listing, lists every version and delete marker of the state bucket, creates the backup directory `$TOFUOPS_BACKUP_DIR/<bucket>-teardown-<UTC timestamp>/` (or `.tofuops/backups/<bucket>-teardown-<UTC timestamp>/` when `TOFUOPS_BACKUP_DIR` is unset) with mode 0700, and downloads every live version verbatim to `<key-sha256-short>-<versionID>.obj` with mode 0600. It writes `index.json` with `schema_version: 1`, the bucket, the region, `started_at`, `finished_at` and one `objects` entry per version (`key`, `version_id`, `etag`, `size`, `sha256`, `delete_marker`); a delete marker appears in the index with `delete_marker: true`, no file and an empty `sha256`. The backup and `index.json` complete before the approval gate and before any delete call. An empty listing deletes the bucket only when `HeadBucket` reports it exists. The command prints a summary (versions, delete markers, bytes, backup path) to stderr so stdout stays one document under `--json`, and prints `note: IAM roles and KMS keys are not deleted by teardown`. It deletes every version and delete marker with `DeleteObjects` and then the bucket with `DeleteBucket`; it never touches IAM roles, inline policies, the OIDC provider or KMS keys. The approval contract and recovery procedure are described in [security.md](security.md#teardown). Each run appends one audit record with `command: "teardown"`, the bucket, the result and the exit code, with no per-object detail.
+
+Text output:
+
+```
+deleted bucket linia-tfstate-454334563305: 12 versions, 2 delete markers (backup .tofuops/backups/linia-tfstate-454334563305-teardown-20260102T150405.000000000Z)
+```
+
+Dry-run text output prints the counts and the backup path that would be used without creating it:
+
+```
+dry-run linia-tfstate-454334563305: would delete 12 versions and 2 delete markers (backup .tofuops/backups/linia-tfstate-454334563305-teardown-20260102T150405.000000000Z)
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"bucket":"linia-tfstate-454334563305","backup_path":".tofuops/backups/linia-tfstate-454334563305-teardown-20260102T150405.000000000Z","versions_deleted":12,"delete_markers_deleted":2,"bucket_deleted":true,"dry_run":false}
+```
+
 ## lock status
 
 Report whether the S3 state lock object is held, by whom, for how long and whether it is stale, without mutating anything.

@@ -33,9 +33,11 @@ rules:
       delete call at all and destructive paths need a typed confirmation plus a
       backup (AGENTS.md safety invariants). internal/awsapi only implements the
       Delete* port methods, internal/backend/lock.go releases its own setup
-      lock object and internal/state/lock.go releases a stale state lock after
-      saving a backup behind the approval gate; the guard lives in the callers,
-      so those three are excluded here.
+      lock object, internal/state/lock.go releases a stale state lock after
+      saving a backup behind the approval gate, and internal/state/teardown.go
+      deletes a fully backed-up state bucket's versions and bucket only behind
+      that approval gate; the guard lives in the callers, so those four are
+      excluded here.
     paths:
       include:
         - internal/**
@@ -44,6 +46,7 @@ rules:
         - internal/awsapi/**
         - internal/backend/lock.go
         - internal/state/lock.go
+        - internal/state/teardown.go
         - "**/*_test.go"
         - "**/fakes/**"
     patterns:

@@ -48,6 +48,7 @@ type registry map[string]Command
 func commandRegistry() registry {
 	return registry{
 		"version": versionCommand(),
+		"setup":   setupCommand(),
 		"env":     envCommand(),
 		"secrets": secretsCommand(),
 	}

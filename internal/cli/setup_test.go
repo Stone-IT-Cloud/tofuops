@@ -1,0 +1,360 @@
+package cli
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Stone-IT-Cloud/tofuops/internal/audit"
+	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi"
+	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi/fakes"
+	"github.com/Stone-IT-Cloud/tofuops/internal/exitcode"
+)
+
+const (
+	setupBucket   = "linia-tfstate-454334563305"
+	setupAccount  = "454334563305"
+	setupRegion   = "us-east-1"
+	setupHolder   = "arn:aws:iam::454334563305:role/tofuops-setup"
+	setupLock     = "tofuops/setup.lock"
+	setupResource = "s3://" + setupBucket
+)
+
+// fakeSetupClients satisfies setupClients with the in-memory fakes.
+type fakeSetupClients struct {
+	sts    *fakes.FakeSTS
+	bucket *fakes.FakeBucket
+}
+
+func (f fakeSetupClients) STS() awsapi.STSAPI       { return f.sts }
+func (f fakeSetupClients) Bucket() awsapi.BucketAPI { return f.bucket }
+
+func withFakeSetupClients(t *testing.T, clients fakeSetupClients) {
+	t.Helper()
+	previous := newSetupClients
+	newSetupClients = func(context.Context, string) (setupClients, error) { return clients, nil }
+	t.Cleanup(func() { newSetupClients = previous })
+}
+
+// setupWorkspace writes a tofuops.yaml whose state block carries stateExtra and
+// points the audit log at a temporary file.
+func setupWorkspace(t *testing.T, stateExtra string) (configPath, auditPath string) {
+	t.Helper()
+	root := t.TempDir()
+	document := `schema_version: 1
+project: linia
+account_id: "` + setupAccount + `"
+region: ` + setupRegion + `
+state:
+  prefix: tofuops
+` + stateExtra + `envs: [dev]
+github:
+  org: Stone-IT-Cloud
+  repo: linia
+`
+	configPath = filepath.Join(root, "tofuops.yaml")
+	mustWrite(t, configPath, document)
+	auditPath = filepath.Join(t.TempDir(), "audit.jsonl")
+	t.Setenv(audit.EnvAuditLog, auditPath)
+	return configPath, auditPath
+}
+
+// setupFakes returns fakes whose STS reports the account the workspace targets.
+func setupFakes() fakeSetupClients {
+	sts := &fakes.FakeSTS{}
+	sts.SeedIdentity(awsapi.Identity{Account: setupAccount, ARN: setupHolder})
+	return fakeSetupClients{sts: sts, bucket: &fakes.FakeBucket{}}
+}
+
+// setupSinceNow returns the timestamp a lock taken right now carries.
+func setupSinceNow() string { return time.Now().UTC().Format(time.RFC3339) }
+
+// setupLines is the text output of a run whose eight bucket steps all report
+// action.
+func setupLines(action string) string {
+	steps := []string{"bucket", "versioning", "encryption", "public-access-block", "ownership", "bucket-policy", "lifecycle", "tags"}
+	var out strings.Builder
+	for _, step := range steps {
+		out.WriteString(action + "  " + step + "  " + setupResource + "\n")
+	}
+	return out.String()
+}
+
+// nonLockWrites returns the mutating calls that are not the setup lock being
+// taken and released.
+func nonLockWrites(bucket *fakes.FakeBucket) []string {
+	var writes []string
+	for _, call := range bucket.MutatingCalls() {
+		if call == "PutObject "+setupBucket+"/"+setupLock || call == "DeleteObject "+setupBucket+"/"+setupLock {
+			continue
+		}
+		writes = append(writes, call)
+	}
+	return writes
+}
+
+func TestSetupCreatesTheBucketAndPrintsEveryStep(t *testing.T) {
+	configPath, auditPath := setupWorkspace(t, "")
+	clients := setupFakes()
+	withFakeSetupClients(t, clients)
+
+	code, stdout, stderr := runCLI(t, "setup", "--config", configPath)
+
+	if code != exitcode.OK {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	want := setupLines("created") + "8 created, 0 updated, 0 unchanged\n"
+	if stdout != want {
+		t.Errorf("stdout = %q\nwant %q", stdout, want)
+	}
+	if len(nonLockWrites(clients.bucket)) == 0 {
+		t.Error("the run recorded no bucket write; the fake was not wired")
+	}
+	assertSetupAudit(t, auditPath)
+}
+
+// assertSetupAudit checks the single audit record of a successful setup run.
+func assertSetupAudit(t *testing.T, auditPath string) {
+	t.Helper()
+	records := readAuditRecords(t, auditPath)
+	if len(records) != 1 {
+		t.Fatalf("audit records = %d, want 1", len(records))
+	}
+	record := records[0]
+	if record.Command != "setup" || record.Bucket != setupBucket || record.Account != setupAccount ||
+		record.Region != setupRegion || record.CallerARN != setupHolder {
+		t.Errorf("audit record = %+v, want the run identified by command, bucket, account, region and caller ARN", record)
+	}
+	if record.Result != "ok" || record.ExitCode != exitcode.OK || record.DurationMS < 0 {
+		t.Errorf("audit result/exit/duration = %q/%d/%d, want ok/0 and a duration", record.Result, record.ExitCode, record.DurationMS)
+	}
+}
+
+func TestSetupSecondRunIsANoOp(t *testing.T) {
+	configPath, auditPath := setupWorkspace(t, "")
+	clients := setupFakes()
+	withFakeSetupClients(t, clients)
+	if code, _, stderr := runCLI(t, "setup", "--config", configPath); code != exitcode.OK {
+		t.Fatalf("first run: exit = %d (stderr: %s)", code, stderr)
+	}
+	clients.bucket.Reset()
+
+	code, stdout, stderr := runCLI(t, "setup", "--config", configPath)
+
+	if code != exitcode.OK {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	want := setupLines("unchanged") + "0 created, 0 updated, 8 unchanged\nnothing to do\n"
+	if stdout != want {
+		t.Errorf("stdout = %q\nwant %q", stdout, want)
+	}
+	if writes := nonLockWrites(clients.bucket); len(writes) != 0 {
+		t.Errorf("the second run wrote %v, want nothing beyond the lock", writes)
+	}
+	if records := readAuditRecords(t, auditPath); len(records) != 2 {
+		t.Errorf("audit records = %d, want one per run", len(records))
+	}
+}
+
+func TestSetupJSONDocument(t *testing.T) {
+	configPath, _ := setupWorkspace(t, "")
+	withFakeSetupClients(t, setupFakes())
+
+	code, stdout, stderr := runCLI(t, "setup", "--config", configPath, "--json")
+
+	if code != exitcode.OK {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	want := `{"schema_version":1,"ok":true,"dry_run":false,"account":"454334563305","region":"us-east-1","actions":[` +
+		`{"id":"bucket","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
+		`{"id":"versioning","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
+		`{"id":"encryption","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
+		`{"id":"public-access-block","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
+		`{"id":"ownership","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
+		`{"id":"bucket-policy","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
+		`{"id":"lifecycle","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
+		`{"id":"tags","resource":"s3://linia-tfstate-454334563305","action":"created"}]}` + "\n"
+	if stdout != want {
+		t.Errorf("stdout = %q\nwant %q", stdout, want)
+	}
+}
+
+func TestSetupDryRunWithDriftExitsThree(t *testing.T) {
+	configPath, auditPath := setupWorkspace(t, "")
+	clients := setupFakes()
+	withFakeSetupClients(t, clients)
+
+	code, stdout, stderr := runCLI(t, "setup", "--config", configPath, "--dry-run", "--json")
+
+	if code != exitcode.Drift {
+		t.Fatalf("exit = %d, want %d (stderr: %s)", code, exitcode.Drift, stderr)
+	}
+	if !strings.HasPrefix(stdout, `{"schema_version":1,"ok":true,"dry_run":true,"account":"454334563305","region":"us-east-1","actions":[`) {
+		t.Errorf("stdout = %q, want the dry-run document", stdout)
+	}
+	if strings.Count(stdout, `"action":"would-create"`) != 8 {
+		t.Errorf("stdout = %q, want every step reported as would-create", stdout)
+	}
+	if writes := clients.bucket.MutatingCalls(); len(writes) != 0 {
+		t.Errorf("dry-run wrote %v, want nothing at all", writes)
+	}
+	records := readAuditRecords(t, auditPath)
+	if len(records) != 1 || records[0].ExitCode != exitcode.Drift || records[0].Result != "drift" {
+		t.Errorf("audit records = %+v, want one drift record with exit code 3", records)
+	}
+}
+
+func TestSetupDryRunOnAConvergedBucketExitsZero(t *testing.T) {
+	configPath, _ := setupWorkspace(t, "")
+	clients := setupFakes()
+	withFakeSetupClients(t, clients)
+	if code, _, stderr := runCLI(t, "setup", "--config", configPath); code != exitcode.OK {
+		t.Fatalf("converge: exit = %d (stderr: %s)", code, stderr)
+	}
+
+	code, stdout, stderr := runCLI(t, "setup", "--config", configPath, "--dry-run")
+
+	if code != exitcode.OK {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if !strings.HasSuffix(stdout, "0 created, 0 updated, 8 unchanged\nnothing to do\n") {
+		t.Errorf("stdout = %q, want the no-op summary", stdout)
+	}
+}
+
+func TestSetupAccountMismatchExitsTwoBeforeAnyCall(t *testing.T) {
+	configPath, _ := setupWorkspace(t, "")
+	clients := setupFakes()
+	clients.sts.SeedIdentity(awsapi.Identity{Account: "999999999999", ARN: "arn:aws:iam::999999999999:user/ci"})
+	withFakeSetupClients(t, clients)
+
+	code, _, stderr := runCLI(t, "setup", "--config", configPath)
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit = %d, want %d", code, exitcode.Usage)
+	}
+	if !strings.Contains(stderr, "999999999999") || !strings.Contains(stderr, setupAccount) {
+		t.Errorf("stderr = %q, want both accounts named", stderr)
+	}
+	if len(clients.bucket.Calls) != 0 {
+		t.Errorf("bucket calls = %v, want none before the account check passes", clients.bucket.Calls)
+	}
+}
+
+func TestSetupRegionMismatchExitsTwoWithoutAWrite(t *testing.T) {
+	configPath, _ := setupWorkspace(t, "")
+	clients := setupFakes()
+	clients.bucket.SeedBucket(setupBucket, "eu-west-1")
+	withFakeSetupClients(t, clients)
+
+	code, stdout, stderr := runCLI(t, "setup", "--config", configPath)
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit = %d, want %d", code, exitcode.Usage)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if !strings.Contains(stderr, "eu-west-1") || !strings.Contains(stderr, setupRegion) {
+		t.Errorf("stderr = %q, want both regions named", stderr)
+	}
+	if writes := clients.bucket.MutatingCalls(); len(writes) != 0 {
+		t.Errorf("a region mismatch wrote %v, want nothing", writes)
+	}
+}
+
+func TestSetupUnknownEnvironmentExitsTwo(t *testing.T) {
+	configPath, _ := setupWorkspace(t, "")
+	clients := setupFakes()
+	withFakeSetupClients(t, clients)
+
+	code, _, stderr := runCLI(t, "setup", "--config", configPath, "--env", "staging")
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit = %d, want %d", code, exitcode.Usage)
+	}
+	if !strings.Contains(stderr, "is not configured") {
+		t.Errorf("stderr = %q, want the unknown-environment message", stderr)
+	}
+	if len(clients.sts.Calls) != 0 || len(clients.bucket.Calls) != 0 {
+		t.Errorf("calls = %v / %v, want none for an unknown environment", clients.sts.Calls, clients.bucket.Calls)
+	}
+}
+
+func TestSetupWithAFreshLockExitsTwo(t *testing.T) {
+	configPath, _ := setupWorkspace(t, "")
+	clients := setupFakes()
+	clients.bucket.SeedBucket(setupBucket, setupRegion)
+	clients.bucket.SeedObject(setupBucket, setupLock, []byte(`{"holder":"arn:aws:iam::454334563305:role/other","since":"`+setupSinceNow()+`","ttl_seconds":900}`))
+	withFakeSetupClients(t, clients)
+
+	code, _, stderr := runCLI(t, "setup", "--config", configPath)
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit = %d, want %d", code, exitcode.Usage)
+	}
+	if !strings.Contains(stderr, "role/other") {
+		t.Errorf("stderr = %q, want the lock holder named", stderr)
+	}
+	if writes := nonLockWrites(clients.bucket); len(writes) != 0 {
+		t.Errorf("a refused lock wrote %v, want no configuration write", writes)
+	}
+}
+
+func TestSetupKMSReadsTheKeyARNFromTheEnvTfvars(t *testing.T) {
+	configPath, _ := setupWorkspace(t, "  sse: aws:kms\n")
+	clients := setupFakes()
+	withFakeSetupClients(t, clients)
+	root := filepath.Dir(configPath)
+	mustWrite(t, filepath.Join(root, "tf", "main.tf"), "terraform {\n  required_version = \">= 1.13.0\"\n}\n")
+	keyARN := "arn:aws:kms:us-east-1:454334563305:key/1b2c3d4e-0000-0000-0000-000000000000"
+	mustWrite(t, filepath.Join(root, "tf", "envs", "dev.tfvars"), "stack = \"dev\"\nstate_kms_key_arn = \""+keyARN+"\"\n")
+
+	code, _, stderr := runCLI(t, "setup", "--config", configPath, "--repo", root, "--env", "dev")
+
+	if code != exitcode.OK {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	encryption, err := clients.bucket.GetEncryption(context.Background(), setupBucket)
+	if err != nil {
+		t.Fatalf("GetEncryption: %v", err)
+	}
+	if encryption.Algorithm != awsapi.EncryptionKMS || encryption.KMSKeyID != keyARN || !encryption.BucketKeyEnabled {
+		t.Errorf("encryption = %+v, want aws:kms with %s and the bucket key", encryption, keyARN)
+	}
+}
+
+func TestSetupKMSWithoutAKeyInTheTfvarsExitsTwo(t *testing.T) {
+	configPath, _ := setupWorkspace(t, "  sse: aws:kms\n")
+	clients := setupFakes()
+	withFakeSetupClients(t, clients)
+	root := filepath.Dir(configPath)
+	mustWrite(t, filepath.Join(root, "tf", "main.tf"), "terraform {\n  required_version = \">= 1.13.0\"\n}\n")
+	mustWrite(t, filepath.Join(root, "tf", "envs", "dev.tfvars"), "stack = \"dev\"\n")
+
+	code, _, stderr := runCLI(t, "setup", "--config", configPath, "--repo", root)
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit = %d, want %d", code, exitcode.Usage)
+	}
+	if !strings.Contains(stderr, "state_kms_key_arn") {
+		t.Errorf("stderr = %q, want the missing key named", stderr)
+	}
+	if writes := clients.bucket.MutatingCalls(); len(writes) != 0 {
+		t.Errorf("a missing KMS key wrote %v, want nothing", writes)
+	}
+}
+
+func TestSetupFlagsAreDocumented(t *testing.T) {
+	want := []string{"config", "dry-run", "env", "json", "repo"}
+
+	if got := FlagNames("setup"); !slices.Equal(got, want) {
+		t.Errorf("FlagNames(setup) = %v, want %v", got, want)
+	}
+}

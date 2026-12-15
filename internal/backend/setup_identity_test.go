@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -364,6 +365,103 @@ func TestSetupRepairsRotationAndKeyPolicy(t *testing.T) {
 		t.Errorf("rotation of %s = %v, %v; want re-enabled", keyID, rotation, rotErr)
 	}
 	assertDesiredKeyPolicy(t, cfg, f, keyID)
+}
+
+// awsRoundTripPolicy re-serializes a policy the way AWS returns it: scalars
+// become single-element arrays, arrays and statements come back reordered.
+func awsRoundTripPolicy(t *testing.T, document string) string {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(document), &decoded); err != nil {
+		t.Fatalf("decode policy: %v", err)
+	}
+	statements, ok := decoded["Statement"].([]any)
+	if !ok {
+		t.Fatalf("policy Statement = %T, want an array", decoded["Statement"])
+	}
+	for _, raw := range statements {
+		statement, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		roundTripStatement(statement)
+	}
+	slices.Reverse(statements)
+	decoded["Statement"] = statements
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatalf("encode round-tripped policy: %v", err)
+	}
+	return string(encoded)
+}
+
+// roundTripStatement rewrites the string-or-array elements of one statement.
+func roundTripStatement(statement map[string]any) {
+	for _, field := range []string{"Action", "NotAction", "Resource", "NotResource"} {
+		if value, ok := statement[field]; ok {
+			statement[field] = roundTripStringList(value)
+		}
+	}
+	for _, field := range []string{"Principal", "NotPrincipal"} {
+		members, ok := statement[field].(map[string]any)
+		if !ok {
+			continue
+		}
+		for member, value := range members {
+			members[member] = roundTripStringList(value)
+		}
+	}
+	operators, ok := statement["Condition"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, raw := range operators {
+		entries, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		for key, value := range entries {
+			entries[key] = roundTripStringList(value)
+		}
+	}
+}
+
+// roundTripStringList turns a scalar into an array and reverses arrays.
+func roundTripStringList(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return []any{typed}
+	case []any:
+		reversed := slices.Clone(typed)
+		slices.Reverse(reversed)
+		return reversed
+	default:
+		return value
+	}
+}
+
+func TestSetupRerunAgainstARoundTrippedKeyPolicyReportsUnchanged(t *testing.T) {
+	cfg := identityConfig(t, "")
+	f, keyID := convergedIdentityFixture(t, cfg)
+	desired := KMSKeyPolicy(cfg, "dev",
+		"arn:aws:iam::"+testAccount+":role/"+cfg.PlanRoleName(),
+		"arn:aws:iam::"+testAccount+":role/"+cfg.DeployRoleName("dev"))
+	roundTripped := awsRoundTripPolicy(t, desired)
+	if policyErr := f.kms.PutKeyPolicy(context.Background(), keyID, kmsPolicyName, roundTripped); policyErr != nil {
+		t.Fatalf("seed round-tripped key policy: %v", policyErr)
+	}
+	f.reset()
+
+	actions, err := f.run(t, cfg, Options{})
+	if err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	if got := actionNamed(t, actions, "kms:dev").Action; got != ActionUnchanged {
+		t.Errorf("kms:dev = %q, want %q", got, ActionUnchanged)
+	}
+	if writes := f.kms.MutatingCalls(); slices.Contains(writes, "PutKeyPolicy "+keyID) {
+		t.Errorf("KMS writes = %v, want no PutKeyPolicy for an identical policy", writes)
+	}
 }
 
 func TestSetupRepointsAMovedAlias(t *testing.T) {

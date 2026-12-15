@@ -242,9 +242,15 @@ func KMSKeyPolicy(cfg *config.Config, _ string, planRoleARN, deployRoleARN strin
 	}})
 }
 
-// NormalizePolicy returns the canonical form of one policy document: decoded,
-// every statement sorted by Sid, and re-encoded with sorted keys and indented
-// JSON, so two equivalent documents compare equal.
+// NormalizePolicy returns the canonical form of one policy document, so two
+// semantically equivalent policies rendered differently by AWS compare equal.
+// Every statement element is canonicalized before sorting: Action, NotAction,
+// Resource, NotResource and the members of a Principal or NotPrincipal map are
+// rendered as sorted string arrays (a scalar string equals its single-element
+// array), condition values are sorted the same way, Statement as an object and
+// as a one-element array render identically, and statements are sorted by Sid
+// and then their canonical JSON. The result is re-encoded with sorted keys and
+// indented JSON.
 func NormalizePolicy(doc string) (string, error) {
 	var decoded map[string]any
 	if err := json.Unmarshal([]byte(doc), &decoded); err != nil {
@@ -264,8 +270,8 @@ func NormalizePolicy(doc string) (string, error) {
 	return string(encoded), nil
 }
 
-// normalizeStatements accepts the array and the single-object Statement forms
-// and sorts the statements by Sid.
+// normalizeStatements accepts the array and the single-object Statement forms,
+// canonicalizes every statement and sorts them by Sid then canonical JSON.
 func normalizeStatements(raw any) ([]any, error) {
 	var statements []any
 	switch value := raw.(type) {
@@ -276,10 +282,111 @@ func normalizeStatements(raw any) ([]any, error) {
 	default:
 		return nil, fmt.Errorf("policy Statement must be an object or an array")
 	}
+	for _, statement := range statements {
+		normalizeStatement(statement)
+	}
 	sort.SliceStable(statements, func(i, j int) bool {
 		return statementSortKey(statements[i]) < statementSortKey(statements[j])
 	})
 	return statements, nil
+}
+
+// normalizeStatement canonicalizes the string-or-array elements, the principal
+// members and the condition values of one statement in place.
+func normalizeStatement(raw any) {
+	statement, ok := raw.(map[string]any)
+	if !ok {
+		return
+	}
+	for _, field := range []string{"Action", "NotAction", "Resource", "NotResource"} {
+		if value, exists := statement[field]; exists {
+			statement[field] = canonicalStringList(value)
+		}
+	}
+	for _, field := range []string{"Principal", "NotPrincipal"} {
+		if value, exists := statement[field]; exists {
+			statement[field] = canonicalPrincipal(value)
+		}
+	}
+	if condition, exists := statement["Condition"]; exists {
+		statement["Condition"] = canonicalCondition(condition)
+	}
+}
+
+// canonicalStringList renders a scalar string or an array of strings as one
+// sorted string array, so a scalar equals its single-element array.
+func canonicalStringList(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return []string{typed}
+	case []any:
+		items, ok := stringItems(typed)
+		if !ok {
+			return value
+		}
+		slices.Sort(items)
+		return items
+	case []string:
+		items := slices.Clone(typed)
+		slices.Sort(items)
+		return items
+	default:
+		return value
+	}
+}
+
+// stringItems converts an array value to strings when every element is one.
+func stringItems(values []any) ([]string, bool) {
+	items := make([]string, len(values))
+	for index, value := range values {
+		text, ok := value.(string)
+		if !ok {
+			return nil, false
+		}
+		items[index] = text
+	}
+	return items, true
+}
+
+// canonicalPrincipal canonicalizes a top-level principal value or every member
+// of a Principal/NotPrincipal object (AWS, Service, Federated and any other).
+func canonicalPrincipal(value any) any {
+	members, ok := value.(map[string]any)
+	if !ok {
+		return canonicalStringList(value)
+	}
+	normalized := make(map[string]any, len(members))
+	for member, memberValue := range members {
+		normalized[member] = canonicalStringList(memberValue)
+	}
+	return normalized
+}
+
+// canonicalCondition canonicalizes the values of every condition operator.
+func canonicalCondition(value any) any {
+	operators, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	normalized := make(map[string]any, len(operators))
+	for operator, entries := range operators {
+		normalized[operator] = canonicalConditionEntries(entries)
+	}
+	return normalized
+}
+
+// canonicalConditionEntries canonicalizes the string-or-array value of every
+// condition key of one operator.
+func canonicalConditionEntries(value any) any {
+	entries, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	normalized := make(map[string]any, len(entries))
+	for key, entry := range entries {
+		normalized[key] = canonicalStringList(entry)
+	}
+	return normalized
 }
 
 // statementSortKey orders statements by Sid and then by their canonical JSON.

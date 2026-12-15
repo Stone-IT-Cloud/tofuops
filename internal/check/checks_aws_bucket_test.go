@@ -1,6 +1,7 @@
 package check
 
 import (
+	"context"
 	"testing"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi"
@@ -92,6 +93,18 @@ func TestBK006BucketPolicyLacksManagedStatement(t *testing.T) {
 	fixture.ports.bucket.SeedPolicy(testBucket, `{"Version":"2012-10-17","Statement":[]}`)
 
 	assertCheckFail(t, "BK-006", &fixture.env, SeverityFail)
+}
+
+func TestBK006BucketPolicyInAWSSerializedShape(t *testing.T) {
+	fixture := newConvergedFixture(t)
+	existing, err := fixture.ports.bucket.GetBucketPolicy(context.Background(), testBucket)
+	if err != nil {
+		t.Fatalf("GetBucketPolicy: %v", err)
+	}
+	fixture.ports.bucket.SeedPolicy(testBucket, awsRoundTripCheckPolicy(t, existing))
+	fixture.ports.reset()
+
+	assertCheckPass(t, "BK-006", &fixture.env)
 }
 
 func TestBK007LifecycleMissingRule(t *testing.T) {

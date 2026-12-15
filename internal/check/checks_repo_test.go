@@ -122,8 +122,34 @@ func TestREPO008PreCommitConfigMissing(t *testing.T) {
 	})
 
 	finding := assertCheckFail(t, "REPO-008", &fixture.env, SeverityWarn)
-	if !contains(finding.Expected, "template comparison available after #13") {
-		t.Errorf("REPO-008 expected = %q, want the #13 note", finding.Expected)
+	if finding.Remediation != "tofuops precommit install --repo ." {
+		t.Errorf("REPO-008 remediation = %q, want the install command", finding.Remediation)
+	}
+	if !contains(finding.Observed, "missing") {
+		t.Errorf("REPO-008 observed = %q, want the missing file named", finding.Observed)
+	}
+	if contains(finding.Observed, "#13") || contains(finding.Expected, "#13") {
+		t.Errorf("REPO-008 still carries the placeholder: %+v", *finding)
+	}
+}
+
+func TestREPO008PreCommitConfigDrifted(t *testing.T) {
+	fixture := repoFixture(t, func(root string) {
+		target := filepath.Join(root, ".pre-commit-config.yaml")
+		content, err := os.ReadFile(target) //nolint:gosec // test reads its own fixture file.
+		if err != nil {
+			t.Fatalf("read pre-commit config: %v", err)
+		}
+		drifted := strings.Replace(string(content), "      - id: detect-private-key\n", "", 1)
+		mustWrite(t, target, drifted)
+	})
+
+	finding := assertCheckFail(t, "REPO-008", &fixture.env, SeverityWarn)
+	if finding.Remediation != "tofuops precommit install --repo ." {
+		t.Errorf("REPO-008 remediation = %q, want the install command", finding.Remediation)
+	}
+	if !contains(finding.Observed, "detect-private-key") {
+		t.Errorf("REPO-008 observed = %q, want the missing hook named", finding.Observed)
 	}
 }
 

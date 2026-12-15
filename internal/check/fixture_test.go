@@ -12,6 +12,7 @@ import (
 	"github.com/Stone-IT-Cloud/tofuops/internal/backend"
 	"github.com/Stone-IT-Cloud/tofuops/internal/config"
 	"github.com/Stone-IT-Cloud/tofuops/internal/hclrepo"
+	"github.com/Stone-IT-Cloud/tofuops/internal/precommit"
 )
 
 const (
@@ -120,7 +121,7 @@ func mustWrite(t *testing.T, path, content string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil { //nolint:gosec // test fixture path.
 		t.Fatalf("write %s: %v", path, err)
 	}
 }
@@ -163,7 +164,11 @@ func writeBaseRepo(t *testing.T) string {
 	mustWrite(t, filepath.Join(root, ".gitignore"), "*.tfstate\n*.tfplan\n*.auto.tfvars\n")
 	mustWrite(t, filepath.Join(root, ".terraform.lock.hcl"),
 		"provider \"registry.opentofu.org/hashicorp/aws\" {\n  version = \"5.100.0\"\n}\n")
-	mustWrite(t, filepath.Join(root, ".pre-commit-config.yaml"), "repos: []\n")
+	rendered, err := precommit.Render(precommit.RenderOptions{})
+	if err != nil {
+		t.Fatalf("render pre-commit template: %v", err)
+	}
+	mustWrite(t, filepath.Join(root, ".pre-commit-config.yaml"), string(rendered))
 	return root
 }
 

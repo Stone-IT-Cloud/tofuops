@@ -102,13 +102,13 @@ func runSetup(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) e
 	opts := setupOptions(fs, env, identity)
 	actions, reported, failure := reconcileAndReport(ctx, fs, cfg, opts, ports, stdout, identity)
 	if failure != nil {
-		return failSetup(writer, setupRecord(cfg, env, identity, exitCodeOf(failure), start), failure, reported, stderr)
+		return failSetup(writer, setupRecord(cfg, env, identity, exitCodeOf(failure), start, actions), failure, reported, stderr)
 	}
 	code := exitcode.OK
 	if setupReportsDrift(opts.DryRun, actions) {
 		code = exitcode.Drift
 	}
-	if appendErr := writer.Append(setupRecord(cfg, env, identity, code, start)); appendErr != nil {
+	if appendErr := writer.Append(setupRecord(cfg, env, identity, code, start, actions)); appendErr != nil {
 		return appendErr
 	}
 	if code == exitcode.Drift {
@@ -222,8 +222,8 @@ func setupReportsDrift(dryRun bool, actions []backend.Action) bool {
 }
 
 // setupRecord is the one audit record of a setup run: it names the bucket, the
-// account, the region and the caller, and carries no per-resource detail.
-func setupRecord(cfg *config.Config, env string, identity awsapi.Identity, code int, start time.Time) audit.Record {
+// account, the region and the caller, and lists the reported step actions.
+func setupRecord(cfg *config.Config, env string, identity awsapi.Identity, code int, start time.Time, actions []backend.Action) audit.Record {
 	return audit.Record{
 		TS:         time.Now().UTC().Format(time.RFC3339),
 		Tool:       "tofuops/" + version,
@@ -233,10 +233,26 @@ func setupRecord(cfg *config.Config, env string, identity awsapi.Identity, code 
 		Region:     cfg.Region,
 		CallerARN:  identity.ARN,
 		Bucket:     cfg.Bucket(),
+		Actions:    setupRecordActions(actions),
 		Result:     setupResult(code),
 		ExitCode:   code,
 		DurationMS: time.Since(start).Milliseconds(),
 	}
+}
+
+// setupRecordActions renders the reported actions for the audit record as one
+// "<verb> <step> <resource>" entry per report line, in report order. Only the
+// verb, the step id and the resource string are kept: never a detail, an error
+// text or a secret value.
+func setupRecordActions(actions []backend.Action) []string {
+	if len(actions) == 0 {
+		return nil
+	}
+	rendered := make([]string, 0, len(actions))
+	for _, action := range actions {
+		rendered = append(rendered, action.Action+" "+action.ID+" "+action.Resource)
+	}
+	return rendered
 }
 
 // setupResult names the outcome of a setup run: ok when it converged, drift

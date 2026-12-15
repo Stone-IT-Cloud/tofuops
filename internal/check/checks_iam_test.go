@@ -2,6 +2,8 @@ package check
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi"
@@ -10,6 +12,120 @@ import (
 func TestIAMChecksPassOnAConvergedBackend(t *testing.T) {
 	fixture := newConvergedFixture(t)
 	for _, id := range []string{"ID-001", "ID-002", "ID-003", "ID-004", "ID-005", "ID-006"} {
+		assertCheckPass(t, id, &fixture.env)
+	}
+}
+
+// awsRoundTripCheckPolicy re-serializes a policy in the shape AWS returns:
+// scalar elements as single-element arrays and arrays and statements reordered.
+func awsRoundTripCheckPolicy(t *testing.T, document string) string {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(document), &decoded); err != nil {
+		t.Fatalf("decode policy: %v", err)
+	}
+	statements, ok := decoded["Statement"].([]any)
+	if !ok {
+		t.Fatalf("policy Statement = %T, want an array", decoded["Statement"])
+	}
+	for _, raw := range statements {
+		statement, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		roundTripCheckStatement(statement)
+	}
+	slices.Reverse(statements)
+	decoded["Statement"] = statements
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatalf("encode round-tripped policy: %v", err)
+	}
+	return string(encoded)
+}
+
+// roundTripCheckStatement rewrites the string-or-array elements of a statement.
+func roundTripCheckStatement(statement map[string]any) {
+	for _, field := range []string{"Action", "NotAction", "Resource", "NotResource"} {
+		if value, ok := statement[field]; ok {
+			statement[field] = roundTripCheckStringList(value)
+		}
+	}
+	for _, field := range []string{"Principal", "NotPrincipal"} {
+		members, ok := statement[field].(map[string]any)
+		if !ok {
+			continue
+		}
+		for member, value := range members {
+			members[member] = roundTripCheckStringList(value)
+		}
+	}
+	operators, ok := statement["Condition"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, raw := range operators {
+		entries, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		for key, value := range entries {
+			entries[key] = roundTripCheckStringList(value)
+		}
+	}
+}
+
+// roundTripCheckStringList turns a scalar into an array and reverses arrays.
+func roundTripCheckStringList(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return []any{typed}
+	case []any:
+		reversed := slices.Clone(typed)
+		slices.Reverse(reversed)
+		return reversed
+	default:
+		return value
+	}
+}
+
+func TestIAMChecksPassOnAWSSerializedPolicies(t *testing.T) {
+	fixture := newConvergedFixture(t)
+	ctx := context.Background()
+	planRoleName := fixture.cfg.PlanRoleName()
+	deployRoleName := fixture.cfg.DeployRoleName("dev")
+	planRole, err := fixture.ports.iam.GetRole(ctx, planRoleName)
+	if err != nil {
+		t.Fatalf("GetRole(plan): %v", err)
+	}
+	if updateErr := fixture.ports.iam.UpdateAssumeRolePolicy(ctx, planRoleName,
+		awsRoundTripCheckPolicy(t, planRole.AssumeRolePolicy)); updateErr != nil {
+		t.Fatalf("UpdateAssumeRolePolicy(plan): %v", updateErr)
+	}
+	deployRole, err := fixture.ports.iam.GetRole(ctx, deployRoleName)
+	if err != nil {
+		t.Fatalf("GetRole(deploy): %v", err)
+	}
+	if updateErr := fixture.ports.iam.UpdateAssumeRolePolicy(ctx, deployRoleName,
+		awsRoundTripCheckPolicy(t, deployRole.AssumeRolePolicy)); updateErr != nil {
+		t.Fatalf("UpdateAssumeRolePolicy(deploy): %v", updateErr)
+	}
+	for _, role := range []struct{ name, policyName string }{
+		{planRoleName, fixture.cfg.PlanPolicyName()},
+		{deployRoleName, fixture.cfg.DeployPolicyName()},
+	} {
+		policy, policyErr := fixture.ports.iam.GetRolePolicy(ctx, role.name, role.policyName)
+		if policyErr != nil {
+			t.Fatalf("GetRolePolicy(%s, %s): %v", role.name, role.policyName, policyErr)
+		}
+		if putErr := fixture.ports.iam.PutRolePolicy(ctx, role.name, role.policyName,
+			awsRoundTripCheckPolicy(t, policy)); putErr != nil {
+			t.Fatalf("PutRolePolicy(%s, %s): %v", role.name, role.policyName, putErr)
+		}
+	}
+	fixture.ports.reset()
+
+	for _, id := range []string{"ID-002", "ID-003", "ID-005"} {
 		assertCheckPass(t, id, &fixture.env)
 	}
 }

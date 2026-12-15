@@ -20,6 +20,7 @@ All notable changes to this project are documented in this file. The format foll
 - The complete documentation set under `docs/` (`docs/user/`, `docs/developer/`, `docs/adr/`), `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md`, `CODEOWNERS` and the documentation-drift gates in `internal/docscheck`.
 - The published composite GitHub Action (`action.yml` at the repository root) that wraps `tofuops check --json`, `tofuops run plan` and an opt-in `plan-apply`, never passes `-auto-approve`, never accepts AWS credentials and never handles secret values, with the moving major tag (`v1` for the latest `v1.x.y`) published by the release pipeline and the usage guide in `docs/user/github-action.md`.
 - CI `docs` job and the pre-commit `docs-gate` hook that fail a pull request when a document drifts from the binary.
+- `tofuops setup` fills the audit record `actions` field with one `<verb> <step> <resource>` entry per reported action in report order, including the planned actions of a dry run and the completed actions plus the `failed` entry of a failed run, without recording any detail or secret value.
 
 ### Changed
 
@@ -35,6 +36,7 @@ All notable changes to this project are documented in this file. The format foll
 - `REPO-003` reads `.terraform.lock.hcl` from `<tf_dir>` instead of the repository root, so a lock file under `tf/` with `registry.opentofu.org` hashes satisfies the check.
 - `REPO-004` accepts `*.tfstate`, `*.tfplan` and `*.auto.tfvars` in `.gitignore` literally or scoped to the configured `tf_dir`, such as `tf/*.auto.tfvars`.
 - Secret payload keys are canonicalized to the declared sensitive variable names case-insensitively in `secrets add` and when the loader exports `TF_VAR_*`; colliding keys with different values fail with exit 2, unknown keys state the declared-name rule, and the secret documentation uses lowercase examples.
+- `NormalizePolicy` canonicalizes policy statement elements, principal members, condition values, `Statement` object versus one-element array and statement order (by `Sid` then canonical JSON), so `tofuops setup` and `tofuops check` compare an AWS-round-tripped policy equal and `setup` no longer rewrites an identical policy.
 - `tofuops setup` reuses an existing GitHub Actions OIDC provider by comparing the normalized URL (scheme, case and trailing slash ignored), so a provider created outside tofuops no longer fails with `EntityAlreadyExists`; `check` uses the same normalized comparison.
 - `tofuops setup` no longer reads `state_kms_key_arn` from the env tfvars and refuses an invalid KMS key identifier with exit 2 naming the value. For `state.sse: aws:kms`, it creates the per-environment key and alias before setting the bucket default encryption to the environment alias ARN, converging a fresh account in one run, and writes the setup lock object with explicit `AES256` server-side encryption so a bucket whose default encryption points at a nonexistent key can still be locked and repaired.
 - Release tag publication retries a rejected push and never reuses a tag that points at another commit.

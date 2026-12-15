@@ -476,6 +476,124 @@ func TestNormalizePolicyRejectsAnInvalidDocument(t *testing.T) {
 	}
 }
 
+// statementPolicy wraps one statement in a policy document.
+func statementPolicy(statement string) string {
+	return `{"Version":"2012-10-17","Statement":[` + statement + `]}`
+}
+
+// assertNormalizedEqual checks two policies render the same canonical form.
+func assertNormalizedEqual(t *testing.T, first, second string) {
+	t.Helper()
+	normalizedFirst, err := NormalizePolicy(first)
+	if err != nil {
+		t.Fatalf("NormalizePolicy(first): %v", err)
+	}
+	normalizedSecond, err := NormalizePolicy(second)
+	if err != nil {
+		t.Fatalf("NormalizePolicy(second): %v", err)
+	}
+	if normalizedFirst != normalizedSecond {
+		t.Errorf("normalized policies differ:\n%s\n%s", normalizedFirst, normalizedSecond)
+	}
+}
+
+// assertNormalizedDifferent checks two policies keep distinct canonical forms.
+func assertNormalizedDifferent(t *testing.T, first, second string) {
+	t.Helper()
+	normalizedFirst, err := NormalizePolicy(first)
+	if err != nil {
+		t.Fatalf("NormalizePolicy(first): %v", err)
+	}
+	normalizedSecond, err := NormalizePolicy(second)
+	if err != nil {
+		t.Fatalf("NormalizePolicy(second): %v", err)
+	}
+	if normalizedFirst == normalizedSecond {
+		t.Errorf("genuinely different policies normalized equal:\n%s", normalizedFirst)
+	}
+}
+
+func TestNormalizePolicyCanonicalizesScalarArrayAndOrder(t *testing.T) {
+	cases := []struct {
+		name          string
+		first, second string
+	}{
+		{
+			"principal members",
+			statementPolicy(`{"Sid":"S","Effect":"Allow","Principal":{"AWS":["arn:b","arn:a"],"Service":"s3.amazonaws.com"},"Action":"s3:GetObject"}`),
+			statementPolicy(`{"Sid":"S","Effect":"Allow","Principal":{"Service":["s3.amazonaws.com"],"AWS":["arn:a","arn:b"]},"Action":["s3:GetObject"]}`),
+		},
+		{
+			"not principal members",
+			statementPolicy(`{"Sid":"S","Effect":"Deny","NotPrincipal":{"AWS":["arn:b","arn:a"],"Federated":"oidc"},"Action":"s3:GetObject"}`),
+			statementPolicy(`{"Sid":"S","Effect":"Deny","NotPrincipal":{"Federated":["oidc"],"AWS":["arn:a","arn:b"]},"Action":["s3:GetObject"]}`),
+		},
+		{
+			"action array order",
+			statementPolicy(`{"Sid":"S","Effect":"Allow","Action":["s3:ListBucket","s3:GetObject"]}`),
+			statementPolicy(`{"Sid":"S","Effect":"Allow","Action":["s3:GetObject","s3:ListBucket"]}`),
+		},
+		{
+			"not action scalar and array",
+			statementPolicy(`{"Sid":"S","Effect":"Deny","NotAction":"iam:DeleteUser"}`),
+			statementPolicy(`{"Sid":"S","Effect":"Deny","NotAction":["iam:DeleteUser"]}`),
+		},
+		{
+			"resource array order",
+			statementPolicy(`{"Sid":"S","Effect":"Allow","Action":"s3:GetObject","Resource":["arn:b","arn:a"]}`),
+			statementPolicy(`{"Sid":"S","Effect":"Allow","Action":"s3:GetObject","Resource":["arn:a","arn:b"]}`),
+		},
+		{
+			"not resource scalar and array",
+			statementPolicy(`{"Sid":"S","Effect":"Deny","Action":"s3:*","NotResource":"arn:a"}`),
+			statementPolicy(`{"Sid":"S","Effect":"Deny","Action":"s3:*","NotResource":["arn:a"]}`),
+		},
+		{
+			"condition values",
+			statementPolicy(`{"Sid":"S","Effect":"Allow","Action":"s3:GetObject","Condition":{"StringEquals":{"key":["b","a"],"other":"x"}}}`),
+			statementPolicy(`{"Sid":"S","Effect":"Allow","Action":"s3:GetObject","Condition":{"StringEquals":{"other":["x"],"key":["a","b"]}}}`),
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			assertNormalizedEqual(t, testCase.first, testCase.second)
+		})
+	}
+}
+
+func TestNormalizePolicyRendersObjectAndOneElementStatementIdentically(t *testing.T) {
+	statement := `{"Sid":"S","Effect":"Allow","Action":"s3:GetObject"}`
+	asObject := `{"Version":"2012-10-17","Statement":` + statement + `}`
+	asArray := statementPolicy(statement)
+
+	assertNormalizedEqual(t, asObject, asArray)
+}
+
+func TestNormalizePolicySortsStatementsBySidThenCanonicalJSON(t *testing.T) {
+	first := `{"Version":"2012-10-17","Statement":[` +
+		`{"Sid":"Same","Effect":"Allow","Action":"s3:ListBucket"},` +
+		`{"Sid":"Same","Effect":"Allow","Action":"s3:GetObject"}]}`
+	second := `{"Version":"2012-10-17","Statement":[` +
+		`{"Sid":"Same","Effect":"Allow","Action":"s3:GetObject"},` +
+		`{"Sid":"Same","Effect":"Allow","Action":"s3:ListBucket"}]}`
+
+	assertNormalizedEqual(t, first, second)
+}
+
+func TestNormalizePolicyKeepsGenuinelyDifferentPoliciesApart(t *testing.T) {
+	base := statementPolicy(`{"Sid":"S","Effect":"Allow","Principal":{"AWS":"arn:a"},"Action":["s3:GetObject","s3:ListBucket"],"Resource":"arn:a","Condition":{"StringEquals":{"key":"value"}}}`)
+	variants := map[string]string{
+		"extra action":              statementPolicy(`{"Sid":"S","Effect":"Allow","Principal":{"AWS":"arn:a"},"Action":["s3:GetObject","s3:ListBucket","s3:PutObject"],"Resource":"arn:a","Condition":{"StringEquals":{"key":"value"}}}`),
+		"different principal":       statementPolicy(`{"Sid":"S","Effect":"Allow","Principal":{"AWS":"arn:b"},"Action":["s3:GetObject","s3:ListBucket"],"Resource":"arn:a","Condition":{"StringEquals":{"key":"value"}}}`),
+		"different condition value": statementPolicy(`{"Sid":"S","Effect":"Allow","Principal":{"AWS":"arn:a"},"Action":["s3:GetObject","s3:ListBucket"],"Resource":"arn:a","Condition":{"StringEquals":{"key":"other"}}}`),
+	}
+	for name, variant := range variants {
+		t.Run(name, func(t *testing.T) {
+			assertNormalizedDifferent(t, base, variant)
+		})
+	}
+}
+
 func TestPolicyNamesComeFromConfig(t *testing.T) {
 	cfg := docConfig(t, "")
 	if got := cfg.PlanPolicyName(); got != docPlanName {

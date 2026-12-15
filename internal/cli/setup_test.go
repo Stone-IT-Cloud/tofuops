@@ -127,6 +127,16 @@ func setupLines(action string) string {
 	return out.String()
 }
 
+// expectedSetupAuditActions is the audit action list of a run whose steps all report
+// action: one "<verb> <step> <resource>" entry per report line.
+func expectedSetupAuditActions(action string) []string {
+	actions := make([]string, 0, len(setupReportSteps()))
+	for _, step := range setupReportSteps() {
+		actions = append(actions, action+" "+step.id+" "+step.resource)
+	}
+	return actions
+}
+
 // expectedSetupJSON renders the --json document of a fresh run whose every
 // action is action.
 func expectedSetupJSON(action string) string {
@@ -193,6 +203,9 @@ func assertSetupAudit(t *testing.T, auditPath string) {
 	if record.Result != "ok" || record.ExitCode != exitcode.OK || record.DurationMS < 0 {
 		t.Errorf("audit result/exit/duration = %q/%d/%d, want ok/0 and a duration", record.Result, record.ExitCode, record.DurationMS)
 	}
+	if want := expectedSetupAuditActions("created"); !slices.Equal(record.Actions, want) {
+		t.Errorf("audit actions = %v, want %v", record.Actions, want)
+	}
 }
 
 func TestSetupSecondRunIsANoOp(t *testing.T) {
@@ -216,8 +229,12 @@ func TestSetupSecondRunIsANoOp(t *testing.T) {
 	if writes := nonLockWrites(clients.bucket); len(writes) != 0 {
 		t.Errorf("the second run wrote %v, want nothing beyond the lock", writes)
 	}
-	if records := readAuditRecords(t, auditPath); len(records) != 2 {
-		t.Errorf("audit records = %d, want one per run", len(records))
+	records := readAuditRecords(t, auditPath)
+	if len(records) != 2 {
+		t.Fatalf("audit records = %d, want one per run", len(records))
+	}
+	if want := expectedSetupAuditActions("unchanged"); !slices.Equal(records[1].Actions, want) {
+		t.Errorf("second run audit actions = %v, want %v", records[1].Actions, want)
 	}
 }
 
@@ -258,6 +275,11 @@ func TestSetupDryRunWithDriftExitsThree(t *testing.T) {
 	records := readAuditRecords(t, auditPath)
 	if len(records) != 1 || records[0].ExitCode != exitcode.Drift || records[0].Result != "drift" {
 		t.Errorf("audit records = %+v, want one drift record with exit code 3", records)
+	}
+	if len(records) == 1 {
+		if want := expectedSetupAuditActions("would-create"); !slices.Equal(records[0].Actions, want) {
+			t.Errorf("dry-run audit actions = %v, want %v", records[0].Actions, want)
+		}
 	}
 }
 
@@ -380,9 +402,27 @@ func TestSetupReportsTheActionsAppliedBeforeAFailure(t *testing.T) {
 	if !strings.Contains(stderr, "puts the versioning") && !strings.Contains(stderr, "put the versioning") {
 		t.Errorf("stderr = %q, want the failure message", stderr)
 	}
+	assertFailedSetupAudit(t, auditPath)
+}
+
+// assertFailedSetupAudit checks the single audit record of a failed setup run.
+func assertFailedSetupAudit(t *testing.T, auditPath string) {
+	t.Helper()
 	records := readAuditRecords(t, auditPath)
 	if len(records) != 1 || records[0].Result != "error" || records[0].ExitCode != exitcode.AWS {
-		t.Errorf("audit records = %+v, want one error record with exit %d", records, exitcode.AWS)
+		t.Fatalf("audit records = %+v, want one error record with exit %d", records, exitcode.AWS)
+	}
+	record := records[0]
+	wantActions := []string{
+		"created bucket " + setupResource,
+		"failed versioning " + setupResource,
+	}
+	if !slices.Equal(record.Actions, wantActions) {
+		t.Errorf("failed run audit actions = %v, want %v", record.Actions, wantActions)
+	}
+	if record.Command != "setup" || record.Bucket != setupBucket || record.Account != setupAccount ||
+		record.Region != setupRegion || record.CallerARN != setupHolder {
+		t.Errorf("failed run audit record = %+v, want the existing identity fields unchanged", record)
 	}
 }
 

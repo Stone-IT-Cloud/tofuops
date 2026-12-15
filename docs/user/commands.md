@@ -82,7 +82,7 @@ JSON output:
 
 When reconciliation fails after it already created or updated something, `--json` still prints the report with `"ok":false` and the actions recorded so far, the failed action carrying its `detail`; the failure message goes to stderr and stdout keeps exactly one JSON document. A run that failed before making any change prints no report.
 
-Every run that gets past the account check appends one audit record with `command: "setup"`, the bucket, the account, the region, the caller ARN, the result (`ok`, `drift` or `error`), the exit code and the duration.
+Every run that gets past the account check appends one audit record with `command: "setup"`, the bucket, the account, the region, the caller ARN, `actions`, the result (`ok`, `drift` or `error`), the exit code and the duration. `actions` carries one `<verb> <step> <resource>` entry per reported action in report order, for example `created bucket s3://linia-tfstate-454334563305`, `updated kms:dev arn:aws:kms:us-east-1:454334563305:alias/linia-tfstate-dev` or `unchanged encryption s3://linia-tfstate-454334563305`; a dry run records the planned actions as reported (`would-create`, `would-update`, `unchanged`) and a failed run records the completed actions plus the `failed <step> <resource>` entry. The list carries only the verb, the step id and the resource string — never a detail, an error text or a secret value.
 
 ## check
 

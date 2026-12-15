@@ -178,11 +178,6 @@ func executeRunPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wri
 		return err
 	}
 	record.PlanSHA256 = hash
-	if writer.IsStream() {
-		if digestErr := writePlanDigest(planFile, spec.Env, hash); digestErr != nil {
-			return digestErr
-		}
-	}
 	doc := runPlanDocument{
 		SchemaVersion: 1,
 		Env:           spec.Env,
@@ -196,6 +191,11 @@ func executeRunPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wri
 	}
 	if err := reportRunPlan(stdout, fs, doc); err != nil {
 		return err
+	}
+	if writer.IsStream() {
+		if digestErr := writePlanDigest(planFile, spec.Env, hash); digestErr != nil {
+			return digestErr
+		}
 	}
 	if summary.Destructive() {
 		return &exitcode.Error{Code: exitcode.Drift}

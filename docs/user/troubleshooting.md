@@ -68,3 +68,35 @@ A write failure exits 4 and keeps the AWS error, naming only the store kind and 
 ## state object <key> is empty
 
 The state object exists in S3 but its body is zero bytes. `state backup` and `state restore` refuse to write an empty backup or restore empty content (`state object <key> is empty`, exit 4), so no manifest and no new version is created. Check the bucket version history with `tofuops state list --config tofuops.yaml --env dev` and restore a non-empty version instead.
+
+## environment not set, or the environment is not configured
+
+`tofuops run plan` and `tofuops run apply` take the environment from `--env`, else from `TOFUOPS_ENV`. A missing value exits 2 with `environment not set: pass --env or set TOFUOPS_ENV`; a value that is not listed under `envs` in `tofuops.yaml` exits 2 naming the configured environments. Export `TOFUOPS_ENV` or pass `--env`, and check that the name is one of the configured `envs`. See [commands.md](commands.md#run-plan).
+
+## TOFU_TFVARS_FILE must be set to tf/envs/<env>.tfvars
+
+`TOFU_TFVARS_FILE` is mandatory for `run plan` and `run apply` and is never defaulted, so a run can never pick up a tfvars file by accident. Point it at the repository tfvars file of the environment you are operating:
+
+```bash
+export TOFU_TFVARS_FILE=tf/envs/dev.tfvars
+```
+
+## tfvars file does not match the environment, or declares another stack
+
+The guard requires the tfvars file to be the repository file of the environment: its base name must be `<env>.tfvars` (`tfvars file <file> does not match environment <env>: expected <env>.tfvars`), it must live in `<repo>/<repo.tf_dir>/<repo.tfvars_dir>/` (`tfvars file <file> is outside the repository tfvars directory <dir>`), and the `stack` value inside it must equal `<env>` (`tfvars file <file> declares stack = "<value>" but the environment is <env>`). A copied `prod.tfvars` handed to `--env dev` is refused with exit 2 before any `tofu` call. Fix `TOFU_TFVARS_FILE`, generate the file with `tofuops env scaffold --env <env>`, or correct the `stack` value.
+
+## state object <key> is missing for env <env>
+
+The guard checks the state object of the environment with `HeadObject` before running `tofu` and exits 2 with `state object <key> is missing for env <env>; import or restore the state before running tofu` and the `s3://` URL of the object. The environment has never been applied, or the state was deleted. Restore a backed-up version (see [commands.md](commands.md#state-restore)) or import the live resources into a fresh state, then re-run. A different AWS failure while reading the object stays exit 4.
+
+## plan <path> does not match any recorded plan for env <env>
+
+`run apply` only applies a plan whose SHA-256 is recorded by a `run plan` of the same environment. The audit log keeps the last 200 records, so the message means the plan file was modified after the plan ran, was produced for another environment, was created by hand, or is stale — its `run plan` record is older than the last 200 audit records. Nothing was applied and no backup was written. Re-run `tofuops run plan` and pass the new plan file it prints. There is no flag to skip this check: the audit log is the only source of truth. See [security.md](security.md#the-run-guard-destroy-gate-and-plan-hash-binding).
+
+## tofu workspace select <env> failed
+
+`run plan` and `run apply` run `tofu workspace select <env>` and surface tofu's message with exit 2 when the workspace does not exist. `tofuops` never creates a workspace, so the workspace list of the state bucket and the configured environment can never drift apart silently. Create the workspace once yourself from the OpenTofu directory (`tofu workspace new <env>`), or check that `TOFU_TFVARS_FILE` and `--env` name the environment you meant.
+
+## forbidden tofu arguments
+
+Only `-target=<address>` and `-refresh=false` are forwarded to `tofu plan`. `-auto-approve`, `-var-file`, `-var`, `-backend-config`, `-upgrade`, `-reconfigure` and `-migrate-state` exit 2 naming the flag, because each of them would let a run escape the environment and tfvars the guard resolved. `run apply` takes no tofu arguments at all.

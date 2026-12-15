@@ -35,15 +35,23 @@ func (l Loader) ChildEnv(ctx context.Context, base []string) ([]string, error) {
 	if err := payload.Validate(); err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(base)+len(payload))
+	out := BaseEnv(base)
+	for _, key := range payload.Names() {
+		out = append(out, tfVarPrefix+key+"="+payload[key])
+	}
+	return out, nil
+}
+
+// BaseEnv returns base with every inherited TF_VAR_* removed. It is the
+// inherited-environment half of ChildEnv, also used when no secret store is
+// configured.
+func BaseEnv(base []string) []string {
+	out := make([]string, 0, len(base))
 	for _, entry := range base {
 		if strings.HasPrefix(entry, tfVarPrefix) {
 			continue
 		}
 		out = append(out, entry)
 	}
-	for _, key := range payload.Names() {
-		out = append(out, tfVarPrefix+key+"="+payload[key])
-	}
-	return out, nil
+	return out
 }

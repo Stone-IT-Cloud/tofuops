@@ -54,6 +54,7 @@ func commandRegistry() registry {
 		"state":    stateCommand(),
 		"lock":     lockCommand(),
 		"teardown": teardownCommand(),
+		"run":      runCommandGroup(),
 	}
 }
 
@@ -62,13 +63,30 @@ func Commands() []string {
 	return slices.Sorted(maps.Keys(commandRegistry()))
 }
 
-// FlagNames returns the sorted flag names of a registered subcommand, or nil
-// when the subcommand does not exist.
+// FlagNames returns the sorted flag names of a registered subcommand, written
+// as "<command>" or "<group> <subcommand>", or nil when it does not exist.
 func FlagNames(name string) []string {
-	cmd, ok := commandRegistry()[name]
+	table := commandRegistry()
+	if group, sub, nested := strings.Cut(name, " "); nested {
+		cmd, ok := table[group]
+		if !ok {
+			return nil
+		}
+		subCommand, ok := cmd.Subcommands[sub]
+		if !ok {
+			return nil
+		}
+		return sortedFlagNames(subCommand)
+	}
+	cmd, ok := table[name]
 	if !ok {
 		return nil
 	}
+	return sortedFlagNames(cmd)
+}
+
+// sortedFlagNames returns the sorted flag names of one command.
+func sortedFlagNames(cmd Command) []string {
 	var names []string
 	cmd.NewFlagSet().VisitAll(func(f *flag.Flag) { names = append(names, f.Name) })
 	slices.Sort(names)

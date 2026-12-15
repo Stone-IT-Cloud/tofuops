@@ -26,6 +26,8 @@ sha256sum -c SHA256SUMS
 tofuops version          # tofuops <version> (commit <commit>, built <date>) — MIT License
 tofuops version --json   # {"schema_version":1,"version":"...","commit":"...","date":"...","license":"MIT"}
 tofuops setup --config tofuops.yaml --dry-run   # report the backend and identity actions and write nothing
+TOFU_TFVARS_FILE=tf/envs/dev.tfvars tofuops run plan --env dev    # guard, plan and save the plan file
+tofuops run apply --env dev --plan .tofuops/plans/tfplan.dev.1765000000   # verify the hash, back up and apply
 tofuops --help           # list the available commands
 ```
 

@@ -1,0 +1,27 @@
+OpenTofu will perform the following actions:
+
+  # grafana_folder.linia will be updated in-place
+  ~ resource "grafana_folder" "linia" {
+        id    = "1"
+      ~ title = "linia" -> "linia-prod"
+    }
+
+OpenTofu planned the following actions, but then encountered a problem:
+
+╷
+│ Error: the Grafana client is required for this resource
+│
+│   with grafana_data_source.cloudwatch[0],
+│   on grafana.tf line 108, in resource "grafana_data_source" "cloudwatch":
+│  108: resource "grafana_data_source" "cloudwatch" {
+│
+│ The Grafana provider needs a configured client before it can manage
+│ this resource.
+╵
+╷
+│ Error: the Grafana client is required for this resource
+│
+│   with grafana_folder.linia,
+│   on grafana.tf line 144, in resource "grafana_folder" "linia":
+│  144: resource "grafana_folder" "linia" {
+╵

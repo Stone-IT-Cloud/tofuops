@@ -1,0 +1,9 @@
+╷
+│ Warning: Argument is deprecated
+│
+│   with aws_s3_bucket.site,
+│   on main.tf line 12, in resource "aws_s3_bucket" "site":
+│   12:   acl = "private"
+│
+│ Use aws_s3_bucket_acl instead.
+╵

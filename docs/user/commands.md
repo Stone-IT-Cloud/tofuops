@@ -373,11 +373,17 @@ Exit codes: 0 when the plan succeeded with no destroy or replace; 3 when the pla
 
 `run plan` loads the configuration, runs the guard (environment → passthrough flags → tfvars file → backend lock mode → state object existence), builds the child environment from the secret loader, checks `tofu version -json` against `repo.min_tofu_version`, selects the workspace with `tofu workspace select <env>` (it never creates one), runs `tofu plan -input=false -lock=false -var-file=<tfvars> -out=<plan>` and reads the saved plan back with `tofu show -json`. The plan file is `<repo>/.tofuops/plans/tfplan.<env>.<unix>` in a directory created with mode 0700. The child environment carries `TF_WORKSPACE=<env>`, `TF_IN_AUTOMATION=1`, `TF_INPUT=0`, the `TF_VAR_*` of the secret payload and the `--extra-var` values; every inherited `TF_VAR_*` is dropped.
 
+In text mode the full raw stdout of the `tofu plan` invocation goes to the command's stdout and its full raw stderr goes to the command's stderr as OpenTofu produces it, without truncation, so the operator sees the complete plan diff, every `Error:`/`Warning:` block and any header such as `OpenTofu planned the following actions, but then encountered a problem:`. The tofuops summary lines are printed after the streamed output. On a tofu failure the error message reports the parsed diagnostic summaries (or the stderr tail when the output carries no diagnostic block) and the exit code stays 4. With `--json` the raw streams never reach stdout or stderr; they are returned inside the document's `output` object.
+
 Every run appends one audit record with `command: "run plan"`, the environment, the project, the bucket, the region, the plan file SHA-256 (`plan_sha256`), the result (`ok` for a completed plan, including one that exits 3, and `error` otherwise), the exit code and the duration. When `TOFUOPS_AUDIT_LOG=-`, every successful plan — including a destructive plan that exits 3 — also writes a digest sidecar next to the plan file at `<plan>.sha256.json` with mode 0600 holding `{"env":"<env>","plan_sha256":"<hex>"}`; with a file audit log no sidecar is written and the audit record stays the authority for `run apply`.
 
-Text output:
+Text output (the complete raw `tofu plan` output comes first, then the summary):
 
 ```
+OpenTofu will perform the following actions:
+  ...
+Plan: 1 to add, 0 to change, 2 to destroy, 1 to replace.
+
 plan: 1 to add, 0 to change, 2 to destroy, 1 to replace
 plan file: .tofuops/plans/tfplan.dev.1765000000
 destroyed: aws_instance.a
@@ -386,11 +392,13 @@ destroyed: aws_instance.b
 
 A replaced address also appears under `destroyed`, because applying the plan destroys the existing object first.
 
-JSON output:
+JSON output (one document on stdout with `schema_version` 1):
 
 ```json
-{"schema_version":1,"env":"dev","plan_file":".tofuops/plans/tfplan.dev.1765000000","plan_sha256":"<hex>","add":1,"change":0,"destroy":2,"replace":1,"destroyed":["aws_instance.a","aws_instance.b"]}
+{"schema_version":1,"env":"dev","ok":true,"plan_file":".tofuops/plans/tfplan.dev.1765000000","plan_sha256":"<hex>","add":1,"change":0,"destroy":2,"replace":1,"destroyed":["aws_instance.a","aws_instance.b"],"diagnostics":[{"severity":"error","summary":"the Grafana client is required for this resource","detail":"The Grafana provider needs a configured client.","resource":"grafana_data_source.cloudwatch[0]","file":"grafana.tf","line":108}],"output":{"stdout":"OpenTofu will perform the following actions:\n...\nPlan: 1 to add, 0 to change, 2 to destroy, 1 to replace.\n","stderr":""}}
 ```
+
+The document keeps the plan fields and adds `ok` (boolean outcome), `error` (failure message, omitted when `ok` is true), `diagnostics` and `output`. `output.stdout` and `output.stderr` carry the complete raw streams of the `tofu plan` invocation. `diagnostics` is always an array (`[]` when OpenTofu emitted none) in emission order; each entry has `severity` (`error` or `warning`), `summary` (the first line after the severity), `detail` (the remaining lines, omitted when empty) and the optional `resource` address, `file` and `line` when the block names a location. A failing `tofu plan` still writes one JSON document with `ok: false`, `error`, the parsed `diagnostics` and the available `output` before exiting with code 4; guard failures keep their generic `schema_version`/`error` document and exit 2.
 
 ## run apply
 
@@ -417,22 +425,28 @@ Exit codes: 0 when the plan was applied; 3 when the plan destroys or replaces re
 
 `run apply` never plans: it applies only the saved plan file. The flow is guard → `--plan` is a regular file → SHA-256 of the plan → verify the plan against its authority: with a file audit log, look in the last 200 audit records for a `run plan` record with the same environment, the same `plan_sha256` and `result: ok`; with `TOFUOPS_AUDIT_LOG=-`, read `<plan>.sha256.json` and require the same environment and the exact `plan_sha256` — a missing, mismatched or unparsable sidecar exits 2 telling the operator to re-run `tofuops run plan` → `tofu show -json` summary → destroy gate → approval (`TOFUOPS_ALLOW_DESTROY=1` plus `--confirm=<env>` in a non-interactive shell, or a typed `<env>` at a TTY) → `state backup` → `tofu version -json` → `tofu workspace select <env>` → `tofu apply -input=false <plan>` → read the state version → delete the plan file. The apply argv carries no `-var-file` and no `-auto-approve`; it always passes `-input=false` and the exact plan path.
 
+`run apply` follows the same output rule as `run plan`: text mode streams the complete raw stdout and stderr of the `tofu apply` invocation to the command's streams before the summary lines, and a tofu failure reports the parsed diagnostic summaries with exit code 4. Under `--json` the streams are discarded from stdout and embedded in the document's `output` object; the failure path still writes one document with `ok: false`, `error`, `diagnostics` and the available `output`.
+
 The pre-apply backup writes the `.tfstate` copy, its `.json` manifest and `latest.json` under `$TOFUOPS_BACKUP_DIR/<env>/` (or `.tofuops/backups/<project>/<env>/`) and prunes old backup pairs under the configured `backups` retention bounds, so a failed backup exits 4 before any `tofu` invocation. The digest sidecar, when used, stays next to the plan file it describes; with `TOFUOPS_AUDIT_LOG=-` the plan and its sidecar must travel together for `run apply` to verify them. On success the plan file is deleted after `state_version_after` is recorded; on any failure the plan file is kept for inspection. The audit record carries `command: "run apply"`, the environment, the project, the bucket, the region, `plan_sha256`, `state_version_before`, `state_version_after`, the result, the exit code and the duration.
 
-Text output:
+Text output (the complete raw `tofu apply` output comes first, then the summary):
 
 ```
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+
 apply complete: Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
 backup .tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate
 ```
 
-The first line carries the last non-empty line tofu printed, or `apply complete: 0 resources` when tofu printed nothing.
+The `apply complete:` line carries the last non-empty line tofu printed, or `apply complete: 0 resources` when tofu printed nothing.
 
-JSON output:
+JSON output (one document on stdout with `schema_version` 1):
 
 ```json
-{"schema_version":1,"env":"dev","plan_sha256":"<hex>","applied":true,"backup_path":".tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate","state_version_before":"v1","state_version_after":"v2"}
+{"schema_version":1,"env":"dev","ok":true,"plan_sha256":"<hex>","applied":true,"backup_path":".tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate","state_version_before":"v1","state_version_after":"v2","diagnostics":[],"output":{"stdout":"Apply complete! Resources: 1 added, 0 changed, 0 destroyed.\n","stderr":""}}
 ```
+
+The document keeps the apply fields and adds `ok`, `error` (omitted when `ok` is true), `diagnostics` (the same shape as `run plan`, `[]` when none) and `output` with the complete raw stdout and stderr of the `tofu apply` invocation. A failing `tofu apply` still writes one JSON document with `ok: false`, `error`, `diagnostics` and `output`, keeps the plan file and exits 4.
 
 ## secrets add
 

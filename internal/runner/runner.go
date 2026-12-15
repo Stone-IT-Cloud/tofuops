@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,13 +84,32 @@ func (OSExec) Run(ctx context.Context, dir string, env []string, name string, ar
 // Runner runs the tofu commands of one environment. Dir is the OpenTofu
 // working directory of the repository and Env is the complete child
 // environment built by ChildEnv. MinVersion is the repo.min_tofu_version the
-// Version check compares against.
+// Version check compares against. Stdout and Stderr receive the raw child
+// streams as each command runs; a nil writer discards its stream.
 type Runner struct {
 	TofuPath   string
 	Exec       Exec
 	Dir        string
 	Env        []string
 	MinVersion string
+	Stdout     io.Writer
+	Stderr     io.Writer
+}
+
+// PlanResult is the outcome of one tofu plan invocation: the summary parsed
+// from the saved plan and the raw stdout and stderr of the plan process.
+type PlanResult struct {
+	Summary Summary
+	Stdout  []byte
+	Stderr  []byte
+}
+
+// ApplyResult is the outcome of one tofu apply invocation: the last non-empty
+// stdout line and the raw stdout and stderr of the apply process.
+type ApplyResult struct {
+	Tail   string
+	Stdout []byte
+	Stderr []byte
 }
 
 // run invokes the configured tofu binary with the runner's directory and
@@ -99,9 +119,32 @@ func (r *Runner) run(ctx context.Context, args ...string) ([]byte, []byte, int, 
 }
 
 // runWithEnv invokes the configured tofu binary with an explicit child
-// environment.
+// environment and tees its raw streams to the configured writers.
 func (r *Runner) runWithEnv(ctx context.Context, env []string, args ...string) ([]byte, []byte, int, error) {
-	return r.Exec.Run(ctx, r.Dir, env, r.TofuPath, args...)
+	return r.execute(ctx, env, r.Stdout, r.Stderr, args...)
+}
+
+// runQuiet invokes the configured tofu binary without streaming its output.
+func (r *Runner) runQuiet(ctx context.Context, args ...string) ([]byte, []byte, int, error) {
+	return r.execute(ctx, r.Env, nil, nil, args...)
+}
+
+// execute runs one child process and writes its raw stdout and stderr to the
+// given writers while still returning the complete captured bytes.
+func (r *Runner) execute(ctx context.Context, env []string, stdoutWriter, stderrWriter io.Writer,
+	args ...string) ([]byte, []byte, int, error) {
+	stdout, stderr, code, err := r.Exec.Run(ctx, r.Dir, env, r.TofuPath, args...)
+	writeRawOutput(stdoutWriter, stdout)
+	writeRawOutput(stderrWriter, stderr)
+	return stdout, stderr, code, err
+}
+
+// writeRawOutput writes data to w, discarding it when w is nil or data is empty.
+func writeRawOutput(w io.Writer, data []byte) {
+	if w == nil || len(data) == 0 {
+		return
+	}
+	_, _ = w.Write(data)
 }
 
 // envWithout returns env with every entry of name removed, preserving the rest.
@@ -154,17 +197,25 @@ func (r *Runner) WorkspaceSelect(ctx context.Context, env string) error {
 		env, failureDetail(stderr, err), env)
 }
 
-// Plan runs tofu plan with the guarded invocation, writing the saved plan to
-// outPath, and returns the summary of that plan parsed by ShowJSON. The plan
-// directory is created with mode 0700 and outPath is resolved to an absolute
-// path because tofu runs in Dir, not in the caller's directory.
+// Plan runs tofu plan with the guarded invocation and returns the summary of
+// that plan parsed by ShowJSON.
 func (r *Runner) Plan(ctx context.Context, spec guard.RunSpec, outPath string) (Summary, error) {
+	result, err := r.PlanResult(ctx, spec, outPath)
+	return result.Summary, err
+}
+
+// PlanResult runs tofu plan with the guarded invocation, writing the saved
+// plan to outPath, and returns the raw plan stdout/stderr plus the summary of
+// that plan parsed by ShowJSON. The plan directory is created with mode 0700
+// and outPath is resolved to an absolute path because tofu runs in Dir, not in
+// the caller's directory.
+func (r *Runner) PlanResult(ctx context.Context, spec guard.RunSpec, outPath string) (PlanResult, error) {
 	absOut, err := absolutePath(outPath)
 	if err != nil {
-		return Summary{}, err
+		return PlanResult{}, err
 	}
 	if mkdirErr := os.MkdirAll(filepath.Dir(absOut), 0o700); mkdirErr != nil {
-		return Summary{}, exitcode.AWSf("create the plan directory %s: %v", filepath.Dir(absOut), mkdirErr)
+		return PlanResult{}, exitcode.AWSf("create the plan directory %s: %v", filepath.Dir(absOut), mkdirErr)
 	}
 	args := make([]string, 0, 5+len(spec.Passthrough))
 	args = append(args,
@@ -175,11 +226,14 @@ func (r *Runner) Plan(ctx context.Context, spec guard.RunSpec, outPath string) (
 		"-out="+absOut,
 	)
 	args = append(args, spec.Passthrough...)
-	_, stderr, code, err := r.run(ctx, args...)
+	stdout, stderr, code, err := r.run(ctx, args...)
+	result := PlanResult{Stdout: stdout, Stderr: stderr}
 	if code != 0 || err != nil {
-		return Summary{}, exitcode.AWSf("tofu plan failed: %s", failureDetail(stderr, err))
+		return result, exitcode.AWSf("tofu plan failed: %s", invocationFailure(stdout, stderr, err))
 	}
-	return r.ShowJSON(ctx, absOut)
+	summary, showErr := r.showJSONWith(ctx, absOut, r.runQuiet)
+	result.Summary = summary
+	return result, showErr
 }
 
 // PlanDrift runs a read-only tofu plan in detailed-exitcode mode without a
@@ -212,11 +266,17 @@ func (r *Runner) PlanDrift(ctx context.Context, spec guard.RunSpec) (Summary, er
 
 // ShowJSON parses the saved plan outPath with "tofu show -json".
 func (r *Runner) ShowJSON(ctx context.Context, outPath string) (Summary, error) {
+	return r.showJSONWith(ctx, outPath, r.run)
+}
+
+// showJSONWith parses the saved plan outPath using invoke to run tofu, so plan
+// can suppress the show output while direct callers keep the configured writers.
+func (r *Runner) showJSONWith(ctx context.Context, outPath string, invoke func(context.Context, ...string) ([]byte, []byte, int, error)) (Summary, error) {
 	absPath, err := absolutePath(outPath)
 	if err != nil {
 		return Summary{}, err
 	}
-	stdout, stderr, code, err := r.run(ctx, "show", "-json", absPath)
+	stdout, stderr, code, err := invoke(ctx, "show", "-json", absPath)
 	if code != 0 || err != nil {
 		return Summary{}, exitcode.AWSf("tofu show -json %s failed: %s", outPath, failureDetail(stderr, err))
 	}
@@ -227,19 +287,28 @@ func (r *Runner) ShowJSON(ctx context.Context, outPath string) (Summary, error) 
 	return summary, nil
 }
 
-// Apply applies the saved plan planPath with "tofu apply -input=false". It
-// passes neither -var-file nor -auto-approve and returns the last non-empty
-// line tofu printed.
+// Apply applies the saved plan planPath with "tofu apply -input=false" and
+// returns the last non-empty line tofu printed.
 func (r *Runner) Apply(ctx context.Context, spec guard.RunSpec, planPath string) (string, error) {
+	result, err := r.ApplyResult(ctx, spec, planPath)
+	return result.Tail, err
+}
+
+// ApplyResult applies the saved plan planPath with "tofu apply -input=false".
+// It passes neither -var-file nor -auto-approve and returns the last non-empty
+// line tofu printed plus the raw stdout and stderr of the apply process.
+func (r *Runner) ApplyResult(ctx context.Context, spec guard.RunSpec, planPath string) (ApplyResult, error) {
 	absPlan, err := absolutePath(planPath)
 	if err != nil {
-		return "", err
+		return ApplyResult{}, err
 	}
 	stdout, stderr, code, err := r.run(ctx, "apply", "-input=false", absPlan)
+	result := ApplyResult{Stdout: stdout, Stderr: stderr}
 	if code != 0 || err != nil {
-		return "", exitcode.AWSf("tofu apply for env %s failed: %s", spec.Env, failureDetail(stderr, err))
+		return result, exitcode.AWSf("tofu apply for env %s failed: %s", spec.Env, invocationFailure(stdout, stderr, err))
 	}
-	return lastLine(stdout), nil
+	result.Tail = lastLine(stdout)
+	return result, nil
 }
 
 // PlanPath returns the saved plan path of env:
@@ -292,6 +361,16 @@ func absolutePath(path string) (string, error) {
 		return "", exitcode.AWSf("resolve path %s: %v", path, err)
 	}
 	return abs, nil
+}
+
+// invocationFailure returns the parsed error diagnostic summaries of a failed
+// invocation, or the trimmed stderr tail when the output carried no diagnostic
+// block.
+func invocationFailure(stdout, stderr []byte, err error) string {
+	if summaries := diagnosticSummaries(combinedOutput(stdout, stderr)); summaries != "" {
+		return summaries
+	}
+	return failureDetail(stderr, err)
 }
 
 // failureDetail returns the stderr tail, or the error text when nothing was

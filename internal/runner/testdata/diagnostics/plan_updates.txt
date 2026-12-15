@@ -1,0 +1,23 @@
+OpenTofu used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  ~ update in-place
+
+OpenTofu will perform the following actions:
+
+  # aws_s3_bucket.site will be updated in-place
+  ~ resource "aws_s3_bucket" "site" {
+        id = "linia-site"
+      ~ tags = {
+          ~ "Environment" = "dev" -> "prod"
+        }
+    }
+
+  # aws_instance.api will be updated in-place
+  ~ resource "aws_instance" "api" {
+        id = "i-123"
+      ~ tags = {
+          ~ "Release" = "v1" -> "v2"
+        }
+    }
+
+Plan: 0 to add, 2 to change, 0 to destroy.

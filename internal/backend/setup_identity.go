@@ -423,14 +423,15 @@ func createOIDCProvider(ctx context.Context, rec *Reconciler, cfg *config.Config
 
 // rolePlan is one role and the inline policy and attachments it carries.
 type rolePlan struct {
-	roleID     string
-	inlineID   string
-	attachID   string
-	name       string
-	resource   string
-	trust      string
-	policyName string
-	policy     string
+	roleID      string
+	inlineID    string
+	attachID    string
+	name        string
+	resource    string
+	trust       string
+	policyName  string
+	policy      string
+	attachments []string
 }
 
 // stepRoles reconciles the plan role and the deploy roles in scope: the role
@@ -438,12 +439,11 @@ type rolePlan struct {
 // attachments. It runs before stepKMS, because a KMS key policy names the role
 // ARNs and KMS rejects a policy whose principal does not exist yet.
 func stepRoles(ctx context.Context, rec *Reconciler, cfg *config.Config, opts Options) error {
-	required := requiredManagedPolicies(cfg)
 	for _, plan := range buildRolePlans(ctx, rec, cfg, opts) {
 		if err := ensureRole(ctx, rec, cfg, plan); err != nil {
 			return err
 		}
-		if err := ensureRoleAttachments(ctx, rec, plan, required); err != nil {
+		if err := ensureRoleAttachments(ctx, rec, plan, plan.attachments); err != nil {
 			return err
 		}
 	}
@@ -473,26 +473,28 @@ func buildRolePlans(ctx context.Context, rec *Reconciler, cfg *config.Config, op
 	envs := scopeEnvs(cfg, opts.Env)
 	plans := make([]rolePlan, 0, len(envs)+1)
 	plans = append(plans, rolePlan{
-		roleID:     "role:plan",
-		inlineID:   "inline:plan",
-		attachID:   "attach:plan",
-		name:       cfg.PlanRoleName(),
-		resource:   roleARN(cfg, cfg.PlanRoleName()),
-		trust:      PlanTrust(&trustCfg),
-		policyName: cfg.PlanPolicyName(),
-		policy:     PlanRolePolicy(cfg, keyARNs),
+		roleID:      "role:plan",
+		inlineID:    "inline:plan",
+		attachID:    "attach:plan",
+		name:        cfg.PlanRoleName(),
+		resource:    roleARN(cfg, cfg.PlanRoleName()),
+		trust:       PlanTrust(&trustCfg),
+		policyName:  cfg.PlanPolicyName(),
+		policy:      PlanRolePolicy(cfg, keyARNs),
+		attachments: RequiredPlanManagedPolicies(cfg),
 	})
 	for _, env := range envs {
 		name := cfg.DeployRoleName(env)
 		plans = append(plans, rolePlan{
-			roleID:     "role:deploy:" + env,
-			inlineID:   "inline:deploy:" + env,
-			attachID:   "attach:deploy:" + env,
-			name:       name,
-			resource:   roleARN(cfg, name),
-			trust:      DeployTrust(&trustCfg, env),
-			policyName: cfg.DeployPolicyName(),
-			policy:     DeployRolePolicy(cfg, env, rec.keyARN(env)),
+			roleID:      "role:deploy:" + env,
+			inlineID:    "inline:deploy:" + env,
+			attachID:    "attach:deploy:" + env,
+			name:        name,
+			resource:    roleARN(cfg, name),
+			trust:       DeployTrust(&trustCfg, env),
+			policyName:  cfg.DeployPolicyName(),
+			policy:      DeployRolePolicy(cfg, env, rec.keyARN(env)),
+			attachments: RequiredDeployManagedPolicies(cfg),
 		})
 	}
 	return plans

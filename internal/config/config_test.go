@@ -219,15 +219,23 @@ func TestValidationRejectsBrokenDeployAndRepo(t *testing.T) {
 	assertBrokenConfig(t, []brokenCase{
 		{"bad boundary arn", minimalYAML + "deploy: {permissions_boundary_arn: not-an-arn}\n", "deploy.permissions_boundary_arn"},
 		{"bad extra policy arn", minimalYAML + "deploy: {extra_managed_policy_arns: [not-an-arn]}\n", "deploy.extra_managed_policy_arns"},
+		{"bad extra deploy policy arn", minimalYAML + "deploy: {extra_deploy_managed_policy_arns: [not-an-arn]}\n", "deploy.extra_deploy_managed_policy_arns"},
 		{"bad tofu version", minimalYAML + "repo: {min_tofu_version: \"1.13\"}\n", "repo.min_tofu_version"},
 	})
+}
+
+func TestDeployExtraDeployPoliciesDefaultEmpty(t *testing.T) {
+	cfg := mustLoad(t, minimalYAML)
+	if len(cfg.Deploy.ExtraDeployManagedPolicyARNs) != 0 {
+		t.Errorf("ExtraDeployManagedPolicyARNs = %v, want empty", cfg.Deploy.ExtraDeployManagedPolicyARNs)
+	}
 }
 
 func TestValidOptionalSectionsLoad(t *testing.T) {
 	body := minimalYAML +
 		"lock: {mode: dynamodb, dynamodb_table: tofuops-locks}\n" +
 		"secrets: {kind: ssm, prefix: tofuops}\n" +
-		"deploy:\n  permissions_boundary_arn: arn:aws:iam::123456789012:policy/boundary\n  extra_managed_policy_arns: [arn:aws:iam::123456789012:policy/extra]\n" +
+		"deploy:\n  permissions_boundary_arn: arn:aws:iam::123456789012:policy/boundary\n  extra_managed_policy_arns: [arn:aws:iam::123456789012:policy/extra]\n  extra_deploy_managed_policy_arns: [arn:aws:iam::123456789012:policy/deploy-extra]\n" +
 		"repo: {tf_dir: infra, tfvars_dir: vars, pre_commit: {tflint_config: .tflint.hcl}, min_tofu_version: \"1.13.2\"}\n"
 
 	cfg := mustLoad(t, body)
@@ -238,7 +246,8 @@ func TestValidOptionalSectionsLoad(t *testing.T) {
 	if cfg.Repo.TFDir != "infra" || cfg.Repo.TFVarsDir != "vars" {
 		t.Errorf("repo dirs = %q/%q, want infra/vars", cfg.Repo.TFDir, cfg.Repo.TFVarsDir)
 	}
-	if cfg.Deploy.PermissionsBoundaryARN == "" || len(cfg.Deploy.ExtraManagedPolicyARNs) != 1 {
+	if cfg.Deploy.PermissionsBoundaryARN == "" || len(cfg.Deploy.ExtraManagedPolicyARNs) != 1 ||
+		len(cfg.Deploy.ExtraDeployManagedPolicyARNs) != 1 {
 		t.Errorf("deploy section not loaded: %+v", cfg.Deploy)
 	}
 }
@@ -252,6 +261,7 @@ func TestUnknownFieldsAreRejectedNamingFieldAndFile(t *testing.T) {
 		{"top level", minimalYAML + "surprise: true\n", "surprise"},
 		{"nested", withState("  region: us-east-1\n"), "region"},
 		{"backups", minimalYAML + "backups: {keep_last: 5, surprise: 1}\n", "surprise"},
+		{"deploy", minimalYAML + "deploy: {surprise: true}\n", "surprise"},
 	}
 	for _, tc := range cases {
 		_, err := config.LoadBytes([]byte(tc.body), "configs/tofuops.yaml")

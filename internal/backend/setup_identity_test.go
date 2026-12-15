@@ -283,6 +283,84 @@ func TestSetupSecondIdentityRunChangesNothing(t *testing.T) {
 	}
 }
 
+// attachCalls returns the AttachRolePolicy calls of role in call order.
+func attachCalls(calls []string, roleName string) []string {
+	prefix := "AttachRolePolicy " + roleName + "/"
+	var attached []string
+	for _, call := range calls {
+		if strings.HasPrefix(call, prefix) {
+			attached = append(attached, strings.TrimPrefix(call, prefix))
+		}
+	}
+	return attached
+}
+
+// assertActionsHaveType checks every action of a run reports want.
+func assertActionsHaveType(t *testing.T, actions []Action, want string) {
+	t.Helper()
+	for _, action := range actions {
+		if action.Action != want {
+			t.Errorf("step %s = %q, want %q", action.ID, action.Action, want)
+		}
+	}
+}
+
+// assertRoleAttachCalls checks the AttachRolePolicy call order of one role.
+func assertRoleAttachCalls(t *testing.T, calls []string, roleName string, want []string) {
+	t.Helper()
+	if got := attachCalls(calls, roleName); !slices.Equal(got, want) {
+		t.Errorf("attach calls of %s = %v, want %v", roleName, got, want)
+	}
+}
+
+// attachedPolicies reads the attached managed policy ARNs of one role.
+func (f *identityFixture) attachedPolicies(t *testing.T, roleName string) []string {
+	t.Helper()
+	attached, err := f.iam.ListAttachedRolePolicies(context.Background(), roleName)
+	if err != nil {
+		t.Fatalf("ListAttachedRolePolicies(%s): %v", roleName, err)
+	}
+	return attached
+}
+
+func TestSetupAttachesManagedPoliciesPerRole(t *testing.T) {
+	shared := "arn:aws:iam::" + testAccount + ":policy/shared"
+	deployOnly := "arn:aws:iam::" + testAccount + ":policy/deploy-only"
+	cfg := identityConfig(t, "deploy:\n"+
+		"  extra_managed_policy_arns:\n    - "+shared+"\n    - "+shared+"\n"+
+		"  extra_deploy_managed_policy_arns:\n    - "+deployOnly+"\n    - "+shared+"\n")
+	f := newIdentityFixture()
+
+	actions, err := f.run(t, cfg, Options{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	assertActionsHaveType(t, actions, ActionCreated)
+	planWant := []string{readOnlyAccessPolicyARN, shared}
+	deployWant := []string{readOnlyAccessPolicyARN, shared, deployOnly}
+	assertRoleAttachCalls(t, f.iam.Calls, cfg.PlanRoleName(), planWant)
+	if attached := f.attachedPolicies(t, cfg.PlanRoleName()); slices.Contains(attached, deployOnly) {
+		t.Errorf("plan role attached policies = %v, must not contain deploy-only policy", attached)
+	}
+	for _, env := range cfg.Envs() {
+		roleName := cfg.DeployRoleName(env)
+		assertRoleAttachCalls(t, f.iam.Calls, roleName, deployWant)
+		if attached := f.attachedPolicies(t, roleName); !slices.Contains(attached, deployOnly) {
+			t.Errorf("attached policies of %s = %v, want %s", roleName, attached, deployOnly)
+		}
+	}
+	f.reset()
+
+	rerun, err := f.run(t, cfg, Options{})
+	if err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	assertActionsHaveType(t, rerun, ActionUnchanged)
+	if writes := f.identityMutating(); len(writes) != 0 {
+		t.Errorf("rerun identity writes = %v, want none", writes)
+	}
+}
+
 func TestSetupRewritesAWidenedDeployTrust(t *testing.T) {
 	cfg := identityConfig(t, "")
 	f := newIdentityFixture()

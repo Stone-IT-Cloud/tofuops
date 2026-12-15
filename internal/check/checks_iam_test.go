@@ -219,3 +219,60 @@ func TestID006ForeignPolicyWarning(t *testing.T) {
 		t.Errorf("ID-006 observed = %q, want foreign-policy named", finding.Observed)
 	}
 }
+
+func TestID006AcceptsConfiguredAttachmentsPerRole(t *testing.T) {
+	shared := "arn:aws:iam::" + testAccount + ":policy/shared"
+	deployOnly := "arn:aws:iam::" + testAccount + ":policy/deploy-only"
+	cfg := loadCheckConfig(t, baseConfigDoc("deploy:\n"+
+		"  extra_managed_policy_arns: ["+shared+"]\n"+
+		"  extra_deploy_managed_policy_arns: ["+deployOnly+"]\n"))
+	fixture := newConvergedFixtureWith(t, writeBaseRepo(t), cfg)
+	ctx := context.Background()
+	planAttached, err := fixture.ports.iam.ListAttachedRolePolicies(ctx, cfg.PlanRoleName())
+	if err != nil {
+		t.Fatalf("ListAttachedRolePolicies(plan): %v", err)
+	}
+	if !slices.Contains(planAttached, "arn:aws:iam::aws:policy/ReadOnlyAccess") ||
+		!slices.Contains(planAttached, shared) || slices.Contains(planAttached, deployOnly) {
+		t.Errorf("plan attached = %v, want ReadOnlyAccess and shared only", planAttached)
+	}
+	deployAttached, err := fixture.ports.iam.ListAttachedRolePolicies(ctx, cfg.DeployRoleName("dev"))
+	if err != nil {
+		t.Fatalf("ListAttachedRolePolicies(deploy): %v", err)
+	}
+	if !slices.Contains(deployAttached, shared) || !slices.Contains(deployAttached, deployOnly) {
+		t.Errorf("deploy attached = %v, want shared and deploy-only", deployAttached)
+	}
+	fixture.ports.reset()
+
+	assertCheckPass(t, "ID-006", &fixture.env)
+}
+
+func TestID006UndeclaredAttachedPolicyWarns(t *testing.T) {
+	foreign := "arn:aws:iam::" + testAccount + ":policy/undeclared"
+	fixture := newConvergedFixture(t)
+	if err := fixture.ports.iam.AttachRolePolicy(context.Background(), fixture.cfg.PlanRoleName(), foreign); err != nil {
+		t.Fatalf("AttachRolePolicy: %v", err)
+	}
+	fixture.ports.reset()
+
+	finding := assertCheckFail(t, "ID-006", &fixture.env, SeverityWarn)
+	if !contains(finding.Observed, foreign) {
+		t.Errorf("ID-006 observed = %q, want %s named", finding.Observed, foreign)
+	}
+}
+
+func TestID006DeployOnlyPolicyOnPlanRoleWarns(t *testing.T) {
+	deployOnly := "arn:aws:iam::" + testAccount + ":policy/deploy-only"
+	cfg := loadCheckConfig(t, baseConfigDoc("deploy:\n  extra_deploy_managed_policy_arns: ["+deployOnly+"]\n"))
+	fixture := newConvergedFixtureWith(t, writeBaseRepo(t), cfg)
+	if err := fixture.ports.iam.AttachRolePolicy(context.Background(), cfg.PlanRoleName(), deployOnly); err != nil {
+		t.Fatalf("AttachRolePolicy: %v", err)
+	}
+	fixture.ports.reset()
+
+	finding := assertCheckFail(t, "ID-006", &fixture.env, SeverityWarn)
+	if !contains(finding.Observed, deployOnly) {
+		t.Errorf("ID-006 observed = %q, want %s named", finding.Observed, deployOnly)
+	}
+}

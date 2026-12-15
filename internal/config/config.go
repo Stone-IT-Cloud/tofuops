@@ -161,8 +161,9 @@ type GitHub struct {
 
 // Deploy describes optional IAM constraints for the deploy roles.
 type Deploy struct {
-	PermissionsBoundaryARN string   `yaml:"permissions_boundary_arn"`
-	ExtraManagedPolicyARNs []string `yaml:"extra_managed_policy_arns"`
+	PermissionsBoundaryARN       string   `yaml:"permissions_boundary_arn"`
+	ExtraManagedPolicyARNs       []string `yaml:"extra_managed_policy_arns"`
+	ExtraDeployManagedPolicyARNs []string `yaml:"extra_deploy_managed_policy_arns"`
 }
 
 // Repo describes the layout of the OpenTofu repository tofuops operates on.
@@ -386,6 +387,12 @@ func (c *Config) validateDeploy(source string) error {
 	for i, arn := range c.Deploy.ExtraManagedPolicyARNs {
 		if !arnPattern.MatchString(arn) {
 			field := fmt.Sprintf("deploy.extra_managed_policy_arns[%d]", i)
+			return fieldErr(source, field, "%q must be an ARN", arn)
+		}
+	}
+	for i, arn := range c.Deploy.ExtraDeployManagedPolicyARNs {
+		if !arnPattern.MatchString(arn) {
+			field := fmt.Sprintf("deploy.extra_deploy_managed_policy_arns[%d]", i)
 			return fieldErr(source, field, "%q must be an ARN", arn)
 		}
 	}

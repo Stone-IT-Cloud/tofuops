@@ -7,6 +7,7 @@ package vault
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -38,23 +39,37 @@ type Action struct {
 	Kind string `json:"action"`
 }
 
+// invalidPayloadError keeps the documented payload message while wrapping
+// ErrInvalidPayload, so a caller can tell a malformed payload from an
+// unreachable store.
+type invalidPayloadError struct{ message string }
+
+func (e invalidPayloadError) Error() string { return e.message }
+
+func (e invalidPayloadError) Unwrap() error { return ErrInvalidPayload }
+
+// invalidPayload wraps message as a usage error carrying ErrInvalidPayload.
+func invalidPayload(message string) error {
+	return &exitcode.Error{Code: exitcode.Usage, Err: invalidPayloadError{message: message}}
+}
+
 // ParseJSON decodes a payload document. It requires a JSON object of strings,
 // validates every key and rejects a value carrying a newline, which the TF_VAR
 // export container cannot pass to a child process.
 func ParseJSON(data []byte) (Payload, error) {
 	var document any
 	if err := json.Unmarshal(data, &document); err != nil {
-		return nil, exitcode.Usagef("%s", msgPayloadObject)
+		return nil, invalidPayload(msgPayloadObject)
 	}
 	object, ok := document.(map[string]any)
 	if !ok {
-		return nil, exitcode.Usagef("%s", msgPayloadObject)
+		return nil, invalidPayload(msgPayloadObject)
 	}
 	payload := make(Payload, len(object))
 	for key, raw := range object {
 		value, ok := raw.(string)
 		if !ok {
-			return nil, exitcode.Usagef("value for %s must be a JSON string", key)
+			return nil, invalidPayload(fmt.Sprintf("value for %s must be a JSON string", key))
 		}
 		payload[key] = value
 	}

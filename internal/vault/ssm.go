@@ -30,7 +30,7 @@ func (s *ssmStore) Read(ctx context.Context, env string) (Payload, error) {
 	}
 	payload, err := ParseJSON([]byte(parameter.Value))
 	if err != nil {
-		return nil, exitcode.AWSf("decode %s %s: %v", KindSSM, entry, err)
+		return nil, exitcode.AWSf("decode %s %s: %w", KindSSM, entry, err)
 	}
 	return payload, nil
 }

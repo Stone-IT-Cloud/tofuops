@@ -24,6 +24,14 @@ const (
 	secretKindSM  = "sm"
 )
 
+// GitHub OIDC values exported for read-only consumers such as check.
+const (
+	// OIDCProviderURL is the GitHub Actions token issuer URL.
+	OIDCProviderURL = oidcProviderURL
+	// OIDCAudience is the audience the GitHub token must carry.
+	OIDCAudience = oidcAudience
+)
+
 // Policy document literals shared by several statements.
 const (
 	effectAllow          = "Allow"
@@ -283,6 +291,12 @@ func statementSortKey(raw any) string {
 	sid, _ := statement["Sid"].(string)
 	encoded, _ := json.Marshal(statement)
 	return sid + "\x00" + string(encoded)
+}
+
+// RequiredManagedPolicies returns the managed policies attached to both roles:
+// ReadOnlyAccess plus the configured extras, deduplicated in order.
+func RequiredManagedPolicies(cfg *config.Config) []string {
+	return requiredManagedPolicies(cfg)
 }
 
 // requiredManagedPolicies returns the managed policies attached to both roles:

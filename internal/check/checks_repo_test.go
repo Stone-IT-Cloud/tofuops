@@ -1,0 +1,137 @@
+package check
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func repoFixture(t *testing.T, mutate func(root string)) *checkFixture {
+	t.Helper()
+	withWritableAudit(t)
+	root := writeBaseRepo(t)
+	if mutate != nil {
+		mutate(root)
+	}
+	cfg := loadCheckConfig(t, baseConfigDoc(""))
+	repo, err := hclrepoLoad(root, cfg)
+	if err != nil {
+		t.Fatalf("load repo: %v", err)
+	}
+	ports := newFakePorts()
+	env := Env{Cfg: cfg, Ports: ports, Repo: repo, RepoRoot: root, Env: "dev", TofuVersion: testTofuVersion}
+	return &checkFixture{root: root, cfg: cfg, ports: ports, repo: repo, env: env}
+}
+
+func TestRepoChecksPassOnAConvergedRepository(t *testing.T) {
+	fixture := repoFixture(t, nil)
+	for _, id := range []string{
+		"REPO-001", "REPO-002", "REPO-003", "REPO-004", "REPO-005",
+		"REPO-006", "REPO-007", "REPO-008", "REPO-009",
+	} {
+		assertCheckPass(t, id, &fixture.env)
+	}
+}
+
+func TestREPO001BackendDiffers(t *testing.T) {
+	fixture := repoFixture(t, func(root string) {
+		main := strings.Replace(baseMainTF, "use_lockfile         = true", "use_lockfile         = false", 1)
+		mustWrite(t, filepath.Join(root, "tf", "main.tf"), main)
+	})
+
+	assertCheckFail(t, "REPO-001", &fixture.env, SeverityFail)
+}
+
+func TestREPO002RequiredVersionUnsatisfied(t *testing.T) {
+	fixture := repoFixture(t, nil)
+	fixture.env.TofuVersion = "1.12.0"
+
+	assertCheckFail(t, "REPO-002", &fixture.env, SeverityFail)
+}
+
+func TestREPO003ProviderHashesMissing(t *testing.T) {
+	fixture := repoFixture(t, func(root string) {
+		mustWrite(t, filepath.Join(root, ".terraform.lock.hcl"),
+			"provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"5.100.0\"\n}\n")
+	})
+
+	assertCheckFail(t, "REPO-003", &fixture.env, SeverityWarn)
+}
+
+func TestREPO004GitignoreIncomplete(t *testing.T) {
+	fixture := repoFixture(t, func(root string) {
+		mustWrite(t, filepath.Join(root, ".gitignore"), "*.tfstate\n*.auto.tfvars\n")
+	})
+
+	finding := assertCheckFail(t, "REPO-004", &fixture.env, SeverityWarn)
+	if !contains(finding.Observed, "*.tfplan") {
+		t.Errorf("REPO-004 observed = %q, want *.tfplan named", finding.Observed)
+	}
+}
+
+func TestREPO005TfvarsMissingOrWrongStack(t *testing.T) {
+	missing := repoFixture(t, func(root string) {
+		if err := os.Remove(filepath.Join(root, "tf", "envs", "dev.tfvars")); err != nil {
+			t.Fatalf("remove tfvars: %v", err)
+		}
+	})
+	assertCheckFail(t, "REPO-005", &missing.env, SeverityFail)
+
+	wrongStack := repoFixture(t, func(root string) {
+		mustWrite(t, filepath.Join(root, "tf", "envs", "dev.tfvars"), "stack = \"prod\"\n")
+	})
+	finding := assertCheckFail(t, "REPO-005", &wrongStack.env, SeverityFail)
+	if !contains(finding.Observed, "prod") {
+		t.Errorf("REPO-005 observed = %q, want the wrong stack named", finding.Observed)
+	}
+}
+
+func TestREPO006TofuMissingOrOld(t *testing.T) {
+	missing := repoFixture(t, nil)
+	missing.env.TofuVersion = ""
+	assertCheckFail(t, "REPO-006", &missing.env, SeverityFail)
+
+	old := repoFixture(t, nil)
+	old.env.TofuVersion = "1.12.0"
+	assertCheckFail(t, "REPO-006", &old.env, SeverityFail)
+}
+
+func TestREPO007StalePlanFile(t *testing.T) {
+	fixture := repoFixture(t, func(root string) {
+		plan := filepath.Join(root, ".tofuops", "plans", "tfplan.dev.1")
+		mustWrite(t, plan, "{}")
+		old := time.Now().Add(-25 * time.Hour)
+		if err := os.Chtimes(plan, old, old); err != nil {
+			t.Fatalf("chtimes: %v", err)
+		}
+	})
+
+	finding := assertCheckFail(t, "REPO-007", &fixture.env, SeverityWarn)
+	if !contains(finding.Observed, "tfplan.dev.1") {
+		t.Errorf("REPO-007 observed = %q, want the stale plan named", finding.Observed)
+	}
+}
+
+func TestREPO008PreCommitConfigMissing(t *testing.T) {
+	fixture := repoFixture(t, func(root string) {
+		if err := os.Remove(filepath.Join(root, ".pre-commit-config.yaml")); err != nil {
+			t.Fatalf("remove pre-commit config: %v", err)
+		}
+	})
+
+	finding := assertCheckFail(t, "REPO-008", &fixture.env, SeverityWarn)
+	if !contains(finding.Expected, "template comparison available after #13") {
+		t.Errorf("REPO-008 expected = %q, want the #13 note", finding.Expected)
+	}
+}
+
+func TestREPO009EncryptionBlockMissing(t *testing.T) {
+	fixture := repoFixture(t, func(root string) {
+		mustWrite(t, filepath.Join(root, "tf", "main.tf"),
+			"terraform {\n  required_version = \">= 1.13.0\"\n}\n")
+	})
+
+	assertCheckFail(t, "REPO-009", &fixture.env, SeverityWarn)
+}

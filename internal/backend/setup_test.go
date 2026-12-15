@@ -442,10 +442,12 @@ func TestSetupRefusesAFreshLockAndRunsNoConfigurationStep(t *testing.T) {
 		switch call {
 		case "HeadBucket " + testBucket,
 			"GetBucketLocation " + testBucket,
+			"GetVersioning " + testBucket,
+			"PutVersioning " + testBucket,
 			"PutObject " + testBucket + "/" + lockObject,
 			"GetObject " + testBucket + "/" + lockObject:
 		default:
-			t.Errorf("held lock issued %q, want no configuration call", call)
+			t.Errorf("held lock issued %q, want no configuration call beyond versioning", call)
 		}
 	}
 }
@@ -471,16 +473,37 @@ func TestSetupReplacesAStaleLockAndReleasesIt(t *testing.T) {
 func TestSetupReleasesTheLockWhenAStepFails(t *testing.T) {
 	cfg := setupConfig(t, "")
 	bucket := &fakes.FakeBucket{}
-	bucket.SetError("PutVersioning", awsapi.ErrAccessDenied)
+	bucket.SetError("PutEncryption", awsapi.ErrAccessDenied)
 
 	actions, err := runSetup(t, cfg, Options{}, bucket)
 
 	wantAWSError(t, err)
-	if got := actionNamed(t, actions, "versioning").Action; got != ActionFailed {
-		t.Errorf("versioning = %q, want %q", got, ActionFailed)
+	if got := actionNamed(t, actions, "encryption").Action; got != ActionFailed {
+		t.Errorf("encryption = %q, want %q", got, ActionFailed)
 	}
 	if got := countCalls(bucket, "DeleteObject "+testBucket+"/"+lockObject); got != 1 {
 		t.Errorf("lock releases = %d, want 1", got)
+	}
+}
+
+func TestSetupTakesTheLockAfterEnablingVersioning(t *testing.T) {
+	cfg := setupConfig(t, "")
+	bucket := &fakes.FakeBucket{}
+
+	if _, err := runSetup(t, cfg, Options{}, bucket); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	versioningAt, lockAt := -1, -1
+	for index, call := range bucket.Calls {
+		if call == "PutVersioning "+testBucket && versioningAt < 0 {
+			versioningAt = index
+		}
+		if call == "PutObject "+testBucket+"/"+lockObject && lockAt < 0 {
+			lockAt = index
+		}
+	}
+	if versioningAt < 0 || lockAt < 0 || versioningAt > lockAt {
+		t.Errorf("versioning at %d, lock at %d, want versioning enabled before the lock is taken", versioningAt, lockAt)
 	}
 }
 

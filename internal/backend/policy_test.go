@@ -38,6 +38,20 @@ func TestMergeBucketPolicyKeepsForeignStatementsAndReplacesManagedOnes(t *testin
 	}
 }
 
+func TestMergeBucketPolicyAcceptsASingleStatementObject(t *testing.T) {
+	existing := `{"Version":"2012-10-17","Statement":` + foreignStatement + `}`
+	want := `{"Version":"2012-10-17","Statement":[` + foreignStatement + `,` + wantManagedStatement + `]}`
+
+	merged, err := MergeBucketPolicy(existing, wantBucketPolicy)
+
+	if err != nil {
+		t.Fatalf("MergeBucketPolicy over a single statement object: %v", err)
+	}
+	if merged != want {
+		t.Errorf("merged = %s\nwant %s", merged, want)
+	}
+}
+
 func TestMergeBucketPolicyReturnsTheDesiredDocumentForAnEmptyPolicy(t *testing.T) {
 	cfg := setupConfig(t, "")
 	desired := BucketPolicy(testBucket, cfg)

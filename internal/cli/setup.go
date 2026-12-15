@@ -69,7 +69,7 @@ func setupCommand() Command {
 
 // runSetup loads the configuration, verifies the AWS account, reconciles the
 // state bucket under the setup lock and appends one audit record.
-func runSetup(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error {
+func runSetup(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
 	start := time.Now()
 	cfg, env, err := setupConfig(fs)
 	if err != nil {
@@ -92,12 +92,9 @@ func runSetup(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error 
 	if err != nil {
 		return appendFailedSetup(writer, setupRecord(cfg, env, identity, exitCodeOf(err), start), err)
 	}
-	actions, runErr := backend.Run(ctx, cfg, opts, ports)
-	if runErr != nil {
-		return appendFailedSetup(writer, setupRecord(cfg, env, identity, exitCodeOf(runErr), start), runErr)
-	}
-	if reportErr := reportSetup(stdout, fs, cfg, identity, opts.DryRun, actions); reportErr != nil {
-		return appendFailedSetup(writer, setupRecord(cfg, env, identity, exitCodeOf(reportErr), start), reportErr)
+	actions, reported, failure := reconcileAndReport(ctx, fs, cfg, opts, ports, stdout, identity)
+	if failure != nil {
+		return failSetup(writer, setupRecord(cfg, env, identity, exitCodeOf(failure), start), failure, reported, stderr)
 	}
 	code := exitcode.OK
 	if setupReportsDrift(opts.DryRun, actions) {
@@ -161,14 +158,14 @@ func setupKMSKeyARN(cfg *config.Config, repoRoot, env string) (string, error) {
 
 // reportSetup prints the actions of the run: one action line each plus a
 // summary in text mode, or the single JSON document under --json.
-func reportSetup(stdout io.Writer, fs *flag.FlagSet, cfg *config.Config, identity awsapi.Identity, dryRun bool, actions []backend.Action) error {
+func reportSetup(stdout io.Writer, fs *flag.FlagSet, cfg *config.Config, identity awsapi.Identity, dryRun bool, actions []backend.Action, ok bool) error {
 	if actions == nil {
 		actions = []backend.Action{}
 	}
 	if boolFlag(fs, "json") {
 		doc := setupDocument{
 			SchemaVersion: 1,
-			OK:            true,
+			OK:            ok,
 			DryRun:        dryRun,
 			Account:       identity.Account,
 			Region:        cfg.Region,
@@ -204,6 +201,26 @@ func setupCounts(actions []backend.Action) (created, updated, unchanged int) {
 		}
 	}
 	return created, updated, unchanged
+}
+
+// reconcileAndReport runs the reconcile and prints the action report of every
+// successful run and of every failed run that already changed something, so a
+// failure keeps the actions it applied. It returns the actions, whether the
+// report was printed and the failure of the run, if any.
+func reconcileAndReport(ctx context.Context, fs *flag.FlagSet, cfg *config.Config, opts backend.Options, ports backend.Ports, stdout io.Writer, identity awsapi.Identity) ([]backend.Action, bool, error) {
+	actions, runErr := backend.Run(ctx, cfg, opts, ports)
+	created, updated, _ := setupCounts(actions)
+	if runErr != nil && created+updated == 0 {
+		return actions, false, runErr
+	}
+	reportErr := reportSetup(stdout, fs, cfg, identity, opts.DryRun, actions, runErr == nil)
+	if runErr != nil {
+		return actions, reportErr == nil, runErr
+	}
+	if reportErr != nil {
+		return actions, false, reportErr
+	}
+	return actions, true, nil
 }
 
 // setupReportsDrift reports whether a dry run found at least one change, which
@@ -245,6 +262,16 @@ func setupResult(code int) string {
 	default:
 		return setupResultError
 	}
+}
+
+// failSetup records a failed run and returns the error of the CLI: when the
+// report was already printed, the message goes to stderr and no second document.
+func failSetup(writer *audit.Writer, record audit.Record, cause error, reported bool, stderr io.Writer) error {
+	if reported {
+		writef(stderr, "%s: %v\n", programName, cause)
+		return appendFailedSetup(writer, record, &exitcode.Error{Code: exitCodeOf(cause)})
+	}
+	return appendFailedSetup(writer, record, cause)
 }
 
 // appendFailedSetup records a failed run and returns the failure, so the

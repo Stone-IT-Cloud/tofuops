@@ -49,10 +49,14 @@ var setupSteps = []step{
 }
 
 // lockStepCount is how many leading steps run before the lock is taken: the
-// lock object lives inside the state bucket, so the bucket must exist and live
-// in cfg.region before setup can lock it. A region mismatch therefore refuses
-// the run without a single write, not even the lock.
-const lockStepCount = 2
+// lock object lives inside the state bucket, so the bucket must exist, live in
+// cfg.region and have versioning enabled before setup can lock it. Enabling
+// versioning is idempotent and never disables it, and it must precede the lock
+// because a lock written to an unversioned bucket has no version to release:
+// its release would then leave a delete marker that hides a successor's lock. A
+// region mismatch therefore refuses the run without a single write, not even
+// versioning or the lock.
+const lockStepCount = 3
 
 // CheckAccount verifies that the AWS credentials belong to the account
 // tofuops.yaml targets and returns the caller identity. It issues one read

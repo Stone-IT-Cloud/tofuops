@@ -56,10 +56,17 @@ func Acquire(ctx context.Context, bucket awsapi.BucketAPI, name, holder string) 
 
 // releaseLock returns the function that deletes the lock version this run wrote.
 // It is the only delete call in the setup package, and it deletes the lock
-// object only. The context outlives a cancelled run so an interrupted setup
-// still releases its lock.
+// object only. A lock write that returned no version ID (a bucket without
+// versioning, which Run prevents by enabling it before locking) refuses to
+// release instead of deleting by key, because that would leave a delete marker
+// that hides a successor's lock. The context outlives a cancelled run so an
+// interrupted setup still releases its lock.
 func releaseLock(ctx context.Context, bucket awsapi.BucketAPI, name, versionID string) func() error {
 	return func() error {
+		if versionID == "" {
+			return exitcode.AWSf("release the setup lock %s in %s: the lock write returned no version ID, so the version this run wrote cannot be removed",
+				lockObjectKey, name)
+		}
 		if err := bucket.DeleteObject(context.WithoutCancel(ctx), name, lockObjectKey, versionID); err != nil {
 			return awsError("release the setup lock "+lockObjectKey+" in "+name, err)
 		}

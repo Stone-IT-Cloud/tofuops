@@ -176,6 +176,31 @@ func TestAcquireDoesNotReplaceALockThatChangedAfterTheStaleRead(t *testing.T) {
 	}
 }
 
+func TestReleaseRefusesALockWithNoVersionID(t *testing.T) {
+	bucket := lockFixture(t, time.Time{})
+	release := releaseLock(context.Background(), bucket, testBucket, "")
+
+	err := release()
+
+	if err == nil {
+		t.Fatal("release of a lock with no version ID succeeded, want an error")
+	}
+	if got := countCall(bucket, "DeleteObject "+testBucket+"/"+lockObject); got != 0 {
+		t.Errorf("deletes = %d, want none: deleting by key leaves a delete marker that hides a successor's lock", got)
+	}
+}
+
+// countCall returns how many recorded calls equal want.
+func countCall(bucket *fakes.FakeBucket, want string) int {
+	total := 0
+	for _, call := range bucket.Calls {
+		if call == want {
+			total++
+		}
+	}
+	return total
+}
+
 func wantUsageError(t *testing.T, err error, contains string) {
 	t.Helper()
 	var coded *exitcode.Error

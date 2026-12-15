@@ -54,6 +54,8 @@ JSON output:
 {"schema_version":1,"ok":true,"dry_run":false,"account":"454334563305","region":"us-east-1","actions":[{"id":"bucket","resource":"s3://linia-tfstate-454334563305","action":"created"}]}
 ```
 
+When reconciliation fails after it already created or updated something, `--json` still prints the report with `"ok":false` and the actions recorded so far, the failed action carrying its `detail`; the failure message goes to stderr and stdout keeps exactly one JSON document. A run that failed before making any change prints no report.
+
 Every run that gets past the account check appends one audit record with `command: "setup"`, the bucket, the account, the region, the caller ARN, the result (`ok`, `drift` or `error`), the exit code and the duration.
 
 ## version

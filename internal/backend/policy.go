@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -27,6 +28,27 @@ const (
 type policyDocument struct {
 	Version   string            `json:"Version"`
 	Statement []json.RawMessage `json:"Statement"`
+}
+
+// UnmarshalJSON accepts both valid shapes of Statement, a one-element array or
+// a single object, keeping every statement raw so a foreign one survives a merge.
+func (d *policyDocument) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Version   string          `json:"Version"`
+		Statement json.RawMessage `json:"Statement"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	d.Version, d.Statement = raw.Version, nil
+	statement := bytes.TrimSpace(raw.Statement)
+	if len(statement) == 0 || string(statement) == "null" {
+		return nil
+	}
+	if statement[0] != '[' {
+		statement = append(append([]byte{'['}, statement...), ']')
+	}
+	return json.Unmarshal(statement, &d.Statement)
 }
 
 // insecureTransportStatement is the managed statement: it denies every S3

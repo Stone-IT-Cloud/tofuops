@@ -302,8 +302,36 @@ func TestSetupWithAFreshLockExitsTwo(t *testing.T) {
 	if !strings.Contains(stderr, "role/other") {
 		t.Errorf("stderr = %q, want the lock holder named", stderr)
 	}
-	if writes := nonLockWrites(clients.bucket); len(writes) != 0 {
-		t.Errorf("a refused lock wrote %v, want no configuration write", writes)
+	for _, write := range nonLockWrites(clients.bucket) {
+		if write != "PutVersioning "+setupBucket {
+			t.Errorf("a refused lock wrote %q, want only the versioning enablement that precedes the lock", write)
+		}
+	}
+}
+
+func TestSetupReportsTheActionsAppliedBeforeAFailure(t *testing.T) {
+	configPath, auditPath := setupWorkspace(t, "")
+	clients := setupFakes()
+	clients.bucket.SetError("PutVersioning", awsapi.ErrAccessDenied)
+	withFakeSetupClients(t, clients)
+
+	code, stdout, stderr := runCLI(t, "setup", "--config", configPath, "--json")
+
+	if code != exitcode.AWS {
+		t.Fatalf("exit = %d, want %d (stderr: %s)", code, exitcode.AWS, stderr)
+	}
+	want := `{"schema_version":1,"ok":false,"dry_run":false,"account":"454334563305","region":"us-east-1","actions":[` +
+		`{"id":"bucket","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
+		`{"id":"versioning","resource":"s3://linia-tfstate-454334563305","action":"failed","detail":"put the versioning of bucket linia-tfstate-454334563305: aws: access denied"}]}` + "\n"
+	if stdout != want {
+		t.Errorf("stdout = %q\nwant %q", stdout, want)
+	}
+	if !strings.Contains(stderr, "puts the versioning") && !strings.Contains(stderr, "put the versioning") {
+		t.Errorf("stderr = %q, want the failure message", stderr)
+	}
+	records := readAuditRecords(t, auditPath)
+	if len(records) != 1 || records[0].Result != "error" || records[0].ExitCode != exitcode.AWS {
+		t.Errorf("audit records = %+v, want one error record with exit %d", records, exitcode.AWS)
 	}
 }
 

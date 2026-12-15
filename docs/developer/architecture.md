@@ -11,7 +11,7 @@ This guide explains how the `tofuops` packages fit together, so you can add a co
 | Package | Responsibility |
 |---------|----------------|
 | `cmd/tofuops` | Entry point: builds the signal-aware context and exits with the code returned by `cli.Run`. |
-| `internal/cli` | Subcommand registry (`map[string]Command`), flag parsing, help output, the `version`, `check`, `setup`, `env`, `secrets`, `state`, `lock`, `teardown`, `run`, `import` and `precommit` commands, and the mapping from errors to exit codes. Exposes `Commands()` and `FlagNames()` (`<command>` or `<group> <subcommand>`) for the documentation gates of issue #14. |
+| `internal/cli` | Subcommand registry (`map[string]Command`), flag parsing, help output, the `version`, `check`, `setup`, `env`, `secrets`, `state`, `lock`, `teardown`, `run`, `import` and `precommit` commands, and the mapping from errors to exit codes. Exposes `Commands()`, `Subcommands()` and `FlagNames()` (`<command>` or `<group> <subcommand>`) for the documentation gates of `internal/docscheck`. |
 | `internal/exitcode` | The process exit codes (0 ok, 1 findings, 2 usage, 3 drift, 4 AWS) and the `Error` type that carries a code and an optional message through the call stack. A nil `Err` means a silent exit. |
 | `internal/config` | Loads `tofuops.yaml` with `yaml.v3` and `KnownFields(true)`, applies defaults, validates every field and owns the derived names (`Bucket`, `StateKey`, `StatePrefix`, `LockObjectKey`, `StateObjectURL`, `PlanRoleName`, `DeployRoleName`, `PlanPolicyName`, `DeployPolicyName`, `KMSAlias`, `KMSAliasARN`, `KMSAliasResourceARN`, `SecretEntry`, `Envs`). No other package recomputes a name. |
 | `internal/audit` | The append-only JSONL audit log: `Record` (fixed schema, no free-form field), `ResolvePath`, and `Writer` with `Probe`, `Append` and `ReadLast`. |
@@ -186,3 +186,5 @@ Two boundaries hold for all of them:
 
 - Interfaces are defined by the consumer; adapters implement them.
 - Only `internal/awsapi/**` may import `github.com/aws/aws-sdk-go-v2/service/*`. The rule is enforced twice: `depguard` in `.golangci.yml` and `tofuops-aws-sdk-only-in-awsapi` in `.semgrep/rules.yml`.
+
+The design decisions behind these boundaries are recorded one per file in [docs/adr/README.md](../adr/README.md).

@@ -63,10 +63,10 @@ repos:
 
       - id: docs-gate
         name: docs-gate
-        description: Run the documentation gate tests once the docscheck package exists.
-        entry: bash -c 'if [ -d internal/docscheck ]; then go test ./internal/docscheck/...; else echo "docscheck not present yet"; fi'
+        description: Fail when a shipped document drifts from the binary (internal/docscheck).
+        entry: go test ./internal/docscheck/...
         language: system
-        files: (\.md$|^docs/.*|^internal/docscheck/.*)
+        files: '(\.md$|^docs/.*|^internal/docscheck/.*|^internal/cli/.*|^internal/config/.*|^internal/check/catalog\.go$)'
         pass_filenames: false
 
       - id: semgrep

@@ -156,7 +156,7 @@ func TestCIWorkflowGatesPullRequestsWithoutSecrets(t *testing.T) {
 		t.Errorf("ci permissions.contents = %q, want read", perms["contents"])
 	}
 	assertSetEqual(t, jobNames(t, doc), []string{
-		"build-matrix", "lint-test", "pre-commit", "sast",
+		"build-matrix", "docs", "lint-test", "pre-commit", "sast",
 	})
 	content := readFile(t, ".github", "workflows", "ci.yml")
 	containsNone(t, content, []string{"secrets.", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"})
@@ -174,7 +174,6 @@ func TestCILintTestJobRunsTheFullGate(t *testing.T) {
 		"actionlint",
 		"go-version-file: go.mod",
 		"actions/upload-artifact",
-		"CHANGELOG.md",
 	})
 	content := readFile(t, ".github", "workflows", "ci.yml")
 	containsAll(t, content, []string{"GOLANGCI_LINT_VERSION: v2.16.0", "ACTIONLINT_VERSION: v1.7.12"})
@@ -198,13 +197,14 @@ func TestCIPreCommitJobValidatesConfig(t *testing.T) {
 func TestCIWorkflowRunsEachGateOnce(t *testing.T) {
 	doc := loadYAML(t, ".github", "workflows", "ci.yml")
 	owners := map[string]string{
-		"go build ./...": "lint-test",
-		"go vet ./...":   "lint-test",
-		"go test -race":  "lint-test",
-		"golangci-lint":  "lint-test",
-		"actionlint":     "lint-test",
-		"semgrep scan":   "sast",
-		"pre-commit run": "pre-commit",
+		"go build ./...":                      "lint-test",
+		"go vet ./...":                        "lint-test",
+		"go test -race":                       "lint-test",
+		"golangci-lint":                       "lint-test",
+		"actionlint":                          "lint-test",
+		"semgrep scan":                        "sast",
+		"pre-commit run":                      "pre-commit",
+		"go test ./internal/docscheck/... -v": "docs",
 	}
 	for gate, owner := range owners {
 		var jobs []string
@@ -217,6 +217,20 @@ func TestCIWorkflowRunsEachGateOnce(t *testing.T) {
 			t.Errorf("gate %q runs in %v, want only in %q", gate, jobs, owner)
 		}
 	}
+}
+
+// TestCIDocsJobRunsDocscheckUnconditionally keeps the documentation gates
+// blocking: the docs job owns them and carries no guard that skips a missing
+// package or a stale document.
+func TestCIDocsJobRunsDocscheckUnconditionally(t *testing.T) {
+	doc := loadYAML(t, ".github", "workflows", "ci.yml")
+	job := childMap(t, childMap(t, doc, "jobs"), "docs")
+	if _, guarded := job["if"]; guarded {
+		t.Error("the docs job must run unconditionally, without an if guard")
+	}
+	text := jobText(t, doc, "docs")
+	containsAll(t, text, []string{"go test ./internal/docscheck/... -v", "go-version-file: go.mod"})
+	containsNone(t, text, []string{"if [", "internal/docscheck ]"})
 }
 
 func TestCIBuildMatrixCoversSixTargets(t *testing.T) {

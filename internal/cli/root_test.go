@@ -296,3 +296,20 @@ func TestEnvUnknownSubcommandExitsTwo(t *testing.T) {
 		t.Errorf("stderr = %q, want the unknown subcommand", stderr)
 	}
 }
+
+func TestFlagNamesIsEmptyForACommandGroup(t *testing.T) {
+	if got := FlagNames("run"); got != nil {
+		t.Errorf("FlagNames(run) = %v, want nil for a command group", got)
+	}
+}
+
+func TestSubcommandsListsTheChildrenOfAGroup(t *testing.T) {
+	if got, want := Subcommands("run"), []string{"apply", "plan"}; !slices.Equal(got, want) {
+		t.Errorf("Subcommands(run) = %v, want %v", got, want)
+	}
+	for _, name := range []string{"version", "deploy"} {
+		if got := Subcommands(name); len(got) != 0 {
+			t.Errorf("Subcommands(%s) = %v, want empty", name, got)
+		}
+	}
+}

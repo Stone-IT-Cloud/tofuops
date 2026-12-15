@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Versions are released automatically on every merge to `main`: the release notes are generated from the commit history, while this file is curated manually for milestones.
+
+## [Unreleased]
+
+### Added
+
+- `tofuops setup`: idempotent reconciliation of the S3 state bucket (versioning, encryption, public access block, ownership, bucket policy, lifecycle, tags), one KMS key and alias per environment, the GitHub OIDC provider, the plan and deploy IAM roles and the optional DynamoDB lock table, with a dry run, a concurrency lock, account and region guards and a machine-readable action report.
+- `tofuops check`: the read-only check catalogue (`AWS-*`, `BK-*`, `LK-*`, `ST-*`, `KM-*`, `ID-*`, `SEC-*`, `REPO-*`, `AUD-001`), text and JSON reporting, `--list [--markdown]` and the generated `docs/user/checks.md`.
+- `tofuops run plan` and `tofuops run apply`: guarded OpenTofu execution behind the environment and tfvars guard, plan hash binding through the audit log, the destroy gate, typed approval for destructive applies and an automatic pre-apply state backup.
+- `tofuops state backup`, `state list` and `state restore`: fail-closed backups with manifests, version listing and guarded state restoration.
+- `tofuops lock status` and `lock release`: S3 lock inspection with stale detection and guarded lock release backed up before deletion.
+- `tofuops secrets add`, `secrets list` and `env exec`: one JSON payload per environment stored in SSM, Secrets Manager or GitHub environment secrets, with merge, replace, dry run, write-only rotation and `TF_VAR_*` child environments.
+- `tofuops env scaffold`: environment tfvars skeleton generated from the repository variables without values for sensitive variables.
+- `tofuops import audit` and `import generate`: read-only discovery, deterministic matching with confidence and evidence, and import block rendering that comments entries needing review.
+- `tofuops precommit install` and `precommit template`: the embedded shared pre-commit template with pinned hook revisions and git hook installation.
+- `tofuops teardown`: full version backup, then guarded deletion of the state versions and the bucket.
+- The complete documentation set under `docs/` (`docs/user/`, `docs/developer/`, `docs/adr/`), `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md`, `CODEOWNERS` and the documentation-drift gates in `internal/docscheck`.
+- CI `docs` job and the pre-commit `docs-gate` hook that fail a pull request when a document drifts from the binary.
+
+### Changed
+
+- Configuration is validated by `tofuops.yaml` schema version 1 with unknown fields rejected and derived names owned by `internal/config`.
+- Every JSON document carries `"schema_version": 1` and `--json` never changes the exit code.
+- The Gemini code review action is pinned to v1.8.2 (`367db566763cdbd187af5f81443c524b85740ac2`), which fixes unparseable reviews.
+
+### Fixed
+
+- Release tag publication retries a rejected push and never reuses a tag that points at another commit.
+- `run apply` refuses a plan whose SHA-256 is not recorded by a `run plan` of the same environment instead of applying a modified or stale plan file.
+- The release workflow is bound to the verified commit of the successful CI run, so a moving `main` tip cannot change what is tagged.
+
+### Security
+
+- Destructive operations live only behind the approval gate of `internal/state/approval.go`: typed confirmation plus `TOFUOPS_ALLOW_DESTROY=1` for non-interactive runs, a backup first and fail-closed behaviour when the backup fails.
+- `setup`, `check`, `import`, `secrets list`, `state list` and `lock status` issue no mutating AWS call, and `setup` contains no delete call except the release of its own lock object.
+- Secret values never appear in stdout, stderr, the audit log or an error message; only key names, store kind, environment and action are recorded.
+- The guard checks the environment against the repository tfvars file, the declared backend lock mode, the state object and the forbidden tofu arguments before any `tofu` process starts.

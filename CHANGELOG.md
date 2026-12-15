@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - `tofuops setup`: idempotent reconciliation of the S3 state bucket (versioning, encryption, public access block, ownership, bucket policy, lifecycle, tags), one KMS key and alias per environment, the GitHub OIDC provider, the plan and deploy IAM roles and the optional DynamoDB lock table, with a dry run, a concurrency lock, account and region guards and a machine-readable action report.
 - `tofuops check`: the read-only check catalogue (`AWS-*`, `BK-*`, `LK-*`, `ST-*`, `KM-*`, `ID-*`, `SEC-*`, `REPO-*`, `AUD-001`), text and JSON reporting, `--list [--markdown]` and the generated `docs/user/checks.md`.
+- `tofuops check --drift`: read-only detailed-exitcode plan per environment without writing a plan file, a per-resource drift report (`add`, `change`, `destroy`, `replace`, `resources`) as a JSON array with one block per environment, exit 3 on drift, the action `drift` input and a documented scheduled drift workflow template.
 - `tofuops run plan` and `tofuops run apply`: guarded OpenTofu execution behind the environment and tfvars guard, plan hash binding through the audit log, the destroy gate, typed approval for destructive applies and an automatic pre-apply state backup.
 - `tofuops state backup`, `state list` and `state restore`: fail-closed backups with manifests, version listing and guarded state restoration.
 - `tofuops lock status` and `lock release`: S3 lock inspection with stale detection and guarded lock release backed up before deletion.

@@ -61,7 +61,7 @@ func TestActionManifestDeclaresTheSpecInputsAndOutputs(t *testing.T) {
 
 	inputs := childMap(t, doc, "inputs")
 	assertSetEqual(t, sortedKeys(inputs), []string{
-		"apply-on-destroy", "config", "env", "extra-vars", "mode", "repo", "tofu-version",
+		"apply-on-destroy", "config", "drift", "env", "extra-vars", "mode", "repo", "tofu-version",
 	})
 	defaults := map[string]string{
 		"config":           "tofuops.yaml",
@@ -69,6 +69,7 @@ func TestActionManifestDeclaresTheSpecInputsAndOutputs(t *testing.T) {
 		"tofu-version":     "1.13.0",
 		"mode":             "plan",
 		"apply-on-destroy": "false",
+		"drift":            "false",
 	}
 	for name, want := range defaults {
 		input := childMap(t, inputs, name)
@@ -168,7 +169,7 @@ func TestActionStepsRunCheckThenPlanThenApply(t *testing.T) {
 	}
 
 	checkRun, _ := steps[checkAt]["run"].(string)
-	containsAll(t, checkRun, []string{"tofuops check --json", "--env", "--config", "--repo", "check-report="})
+	containsAll(t, checkRun, []string{"check --json", "--env", "--config", "--repo", "--drift", "check-report="})
 	planRun, _ := steps[planAt]["run"].(string)
 	containsAll(t, planRun, []string{"run plan --json", "--extra-var", ".plan_file", ".plan_sha256", "plan-file=", "plan-sha256="})
 	applyRun, _ := steps[applyAt]["run"].(string)
@@ -217,5 +218,27 @@ func TestActionStepScriptsAreValidBash(t *testing.T) {
 		if out, err := exec.Command("bash", "-n", path).CombinedOutput(); err != nil { //nolint:gosec // test helper runs bash -n on a temp file.
 			t.Errorf("step %q is not valid bash: %v (%s)", name, err, out)
 		}
+	}
+}
+
+// TestActionDriftInputWiresTheCheckDriftFlag covers spec S5 of the drift task:
+// the drift input defaults to false and switches the check step to
+// "tofuops check --drift".
+func TestActionDriftInputWiresTheCheckDriftFlag(t *testing.T) {
+	doc := loadYAML(t, "action.yml")
+	inputs := childMap(t, doc, "inputs")
+	drift := childMap(t, inputs, "drift")
+	if got, _ := drift["default"].(string); got != "false" {
+		t.Errorf("inputs.drift.default = %v, want false", drift["default"])
+	}
+	if desc, _ := drift["description"].(string); !strings.Contains(desc, "--drift") {
+		t.Errorf("inputs.drift.description = %q, want it to document --drift", desc)
+	}
+	steps, index := actionSteps(t, doc)
+	checkRun, _ := steps[index["check"]]["run"].(string)
+	containsAll(t, checkRun, []string{"--drift", "DRIFT"})
+	checkEnv := childMap(t, steps[index["check"]], "env")
+	if got, _ := checkEnv["DRIFT"].(string); !strings.Contains(got, "inputs.drift") {
+		t.Errorf("check step must read inputs.drift, got %v", checkEnv["DRIFT"])
 	}
 }

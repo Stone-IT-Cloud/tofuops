@@ -384,3 +384,70 @@ func TestOSExecHelperProcess(t *testing.T) {
 	}
 	os.Exit(0)
 }
+
+func TestPlanDriftUsesDetailedExitcodeWithoutAPlanFile(t *testing.T) {
+	fake := &fakeExec{handler: func(call recordedCall) ([]byte, []byte, int, error) {
+		return []byte(planTextFixture), nil, 2, nil
+	}}
+	spec := guard.RunSpec{
+		Env:         "dev",
+		TfvarsPath:  "/repo/tf/envs/dev.tfvars",
+		Workspace:   "dev",
+		Passthrough: []string{"-target=aws_instance.api", "-refresh=false"},
+	}
+
+	summary, err := newTestRunner(fake).PlanDrift(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("PlanDrift: %v", err)
+	}
+	if !summary.Drift || summary.Add != 1 || summary.Change != 1 || summary.Destroy != 1 || summary.Replace != 2 {
+		t.Errorf("summary = %+v, want a drifted plan with every change kind", summary)
+	}
+	if len(fake.calls) != 1 {
+		t.Fatalf("calls = %+v, want one plan call", fake.calls)
+	}
+	want := []string{
+		"plan",
+		"-detailed-exitcode",
+		"-lock=false",
+		"-input=false",
+		"-var-file=/repo/tf/envs/dev.tfvars",
+		"-target=aws_instance.api",
+		"-refresh=false",
+	}
+	if !slices.Equal(fake.calls[0].args, want) {
+		t.Errorf("plan args = %v, want %v", fake.calls[0].args, want)
+	}
+	for _, arg := range fake.calls[0].args {
+		if strings.HasPrefix(arg, "-out") {
+			t.Errorf("plan argv carries a plan file flag: %v", fake.calls[0].args)
+		}
+	}
+}
+
+func TestPlanDriftReportsNoChangesOnExitZero(t *testing.T) {
+	fake := &fakeExec{handler: func(recordedCall) ([]byte, []byte, int, error) {
+		return []byte("No changes. Your infrastructure matches the configuration.\n"), nil, 0, nil
+	}}
+	spec := guard.RunSpec{Env: "dev", TfvarsPath: "/repo/tf/envs/dev.tfvars"}
+
+	summary, err := newTestRunner(fake).PlanDrift(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("PlanDrift: %v", err)
+	}
+	if summary.Drift || summary.Add != 0 || summary.Change != 0 || summary.Destroy != 0 || summary.Replace != 0 {
+		t.Errorf("summary = %+v, want no drift", summary)
+	}
+}
+
+func TestPlanDriftReportsExitOneAsAnAWSError(t *testing.T) {
+	fake := &fakeExec{handler: func(recordedCall) ([]byte, []byte, int, error) {
+		return nil, []byte("Error: Invalid reference"), 1, nil
+	}}
+	spec := guard.RunSpec{Env: "dev", TfvarsPath: "/repo/tf/envs/dev.tfvars"}
+
+	_, err := newTestRunner(fake).PlanDrift(context.Background(), spec)
+
+	wantExit(t, err, exitcode.AWS)
+	wantContains(t, err.Error(), "Invalid reference")
+}

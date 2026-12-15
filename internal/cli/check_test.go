@@ -349,7 +349,7 @@ func TestCheckMissingConfigExitsTwo(t *testing.T) {
 }
 
 func TestCheckFlagsAreDeclared(t *testing.T) {
-	want := []string{"config", "env", "json", "list", "markdown", "repo", "secrets"}
+	want := []string{"config", "drift", "env", "json", "list", "markdown", "repo", "secrets"}
 	if got := FlagNames("check"); !slices.Equal(got, want) {
 		t.Errorf("FlagNames(check) = %v, want %v", got, want)
 	}

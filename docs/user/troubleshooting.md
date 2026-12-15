@@ -69,6 +69,10 @@ A write failure exits 4 and keeps the AWS error, naming only the store kind and 
 
 The state object exists in S3 but its body is zero bytes. `state backup` and `state restore` refuse to write an empty backup or restore empty content (`state object <key> is empty`, exit 4), so no manifest and no new version is created. Check the bucket version history with `tofuops state list --config tofuops.yaml --env dev` and restore a non-empty version instead.
 
+## check --drift reports drift
+
+`tofuops check --drift` runs a read-only detailed-exitcode `tofu plan` per environment and exits 3 when at least one resource would be created, updated, deleted or replaced. The report lists each address with its normalized action (`create`, `update`, `delete`, `replace`) and the counts; nothing was applied and no plan file was written. Review the addresses and run `tofuops run plan` to produce a guarded saved plan you can inspect and then `tofuops run apply` to reconcile. `drift: true` with an empty `resources` array means an output-only change. Exit 2 is a configuration or guard error (missing or mismatched `TOFU_TFVARS_FILE`, missing state object, unconfigured environment, forbidden passthrough flag) and happens before any `tofu` call; exit 4 is a tofu, AWS or IO failure. The caller needs only the read-only plan role. See [commands.md](commands.md#drift-report) for the flags, JSON shape and exit-code table.
+
 ## environment not set, or the environment is not configured
 
 `tofuops run plan` and `tofuops run apply` take the environment from `--env`, else from `TOFUOPS_ENV`. A missing value exits 2 with `environment not set: pass --env or set TOFUOPS_ENV`; a value that is not listed under `envs` in `tofuops.yaml` exits 2 naming the configured environments. Export `TOFUOPS_ENV` or pass `--env`, and check that the name is one of the configured `envs`. See [commands.md](commands.md#run-plan).

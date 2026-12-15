@@ -8,7 +8,7 @@ The action lives at the root of this repository (`action.yml`) and is published 
 
 1. downloads the `tofuops` release artifact for the runner operating system and architecture, verifies it against the release `SHA256SUMS` and installs the binary;
 2. downloads OpenTofu at `tofu-version`, verifies it against the OpenTofu checksum file and installs `tofu`;
-3. runs `tofuops check --json --env <env> --config <config> --repo <repo>` and exposes the JSON document as `check-report`;
+3. runs `tofuops check --json --env <env> --config <config> --repo <repo>`, adding `--drift` when `drift` is `"true"`, and exposes the JSON document as `check-report`;
 4. unless `mode` is `check`, runs `tofuops run plan --json` and exposes the saved plan as `plan-file` and its digest as `plan-sha256`;
 5. when `mode` is `plan-apply`, runs `tofuops run apply --plan <file>` against the plan the same job just created.
 
@@ -76,7 +76,7 @@ jobs:
           path: ${{ steps.tofuops.outputs.check-report }}
 ```
 
-`TOFU_TFVARS_FILE` is mandatory for `run plan` and `run apply` and is never defaulted by the action; set it in the job or the step environment as above.
+`TOFU_TFVARS_FILE` is mandatory for `run plan`, `run apply` and `check --drift` with `--env` and is never defaulted by the action; set it in the job or the step environment as above.
 
 The role handed to `configure-aws-credentials` follows the mode. `tofuops setup` provisions a read-only plan role `<project>-tofu-plan`, trusted for any branch of the repository, and one deploy role `<project>-tofu-deploy-<env>` per environment, trusted only for the GitHub environment with that exact name. Use the plan role for `check` and `plan`, and the deploy role of the environment for `plan-apply`. Because the deploy role trusts `repo:<org>/<repo>:environment:<env>`, the job must declare `environment: <env>` so the OIDC subject matches; the [security guide](security.md#identity-trust-policies-kms-keys-and-roles) lists both trust policies and their least-privilege permissions.
 
@@ -89,6 +89,53 @@ Create the `prod` environment in the repository settings and add **required revi
 - `mode: plan-apply` with `apply-on-destroy: "false"` refuses a destructive plan and exits 3; nothing is applied.
 - `mode: plan-apply` with `apply-on-destroy: "true"` passes `--expect-destroy --confirm <env>` and sets `TOFUOPS_ALLOW_DESTROY=1`, so the destructive apply proceeds only after the environment reviewers approved the run. The [commands reference](commands.md#run-apply) states the full destroy gate and approval contract.
 
+## Scheduled drift report
+
+Schedule the published action in `mode: check` with `drift: "true"` to report live drift on a cron schedule without applying anything. The scheduled job needs no repository write permission: only `id-token: write` for the OIDC role assumption and `contents: read` for checkout, with the read-only plan role. The action runs `tofuops check --json --env <env> --config <config> --repo <repo> --drift`, never writes a plan file and exits 3 when the environment drifted, so the workflow run flags the drift.
+
+```yaml
+name: OpenTofu drift report
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [dev, prod]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.TOFUOPS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: tofuops
+        uses: Stone-IT-Cloud/tofuops@v1
+        env:
+          TOFU_TFVARS_FILE: tf/envs/${{ matrix.env }}.tfvars
+        with:
+          env: ${{ matrix.env }}
+          config: tofuops.yaml
+          repo: .
+          mode: check
+          drift: "true"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tofuops-check-${{ matrix.env }}
+          path: ${{ steps.tofuops.outputs.check-report }}
+```
+
+The scheduled job uses only the read-only plan role `<project>-tofu-plan`; the [commands manual](commands.md#drift-report) documents the `--drift` flags, the JSON array shape and the exit codes.
+
 ## Inputs
 
 | Input | Required | Default | Description |
@@ -100,6 +147,7 @@ Create the `prod` environment in the repository settings and add **required revi
 | `mode` | no | `plan` | `check` runs only the audit, `plan` audits and saves a plan, `plan-apply` audits, plans and applies the saved plan in the same job. |
 | `apply-on-destroy` | no | `false` | `true` allows `plan-apply` to apply a plan that destroys or replaces resources. |
 | `extra-vars` | no | empty | Newline-separated `KEY=VALUE` pairs forwarded to `tofuops run plan` as repeated `--extra-var KEY=VALUE` flags, one `TF_VAR_<KEY>` per pair in the `tofu` child environment. |
+| `drift` | no | `false` | `true` makes the check step run `tofuops check --drift` and report live drift read-only, exiting 3 when the environment drifted. |
 
 ## Outputs
 
@@ -111,9 +159,9 @@ Create the `prod` environment in the repository settings and add **required revi
 
 ## Behaviour and exit codes
 
-The action propagates the exit code of the command that failed: `0` on success, `1` when `check` reports a `FAIL` finding, `2` on a configuration, usage or guard error, `3` when a plan destroys or replaces resources and is not applied, `4` on an AWS, IO or network error. The [commands reference](commands.md#exit-codes) documents the codes.
+The action propagates the exit code of the command that failed: `0` on success, `1` when `check` reports a `FAIL` finding, `2` on a configuration, usage or guard error, `3` when a plan destroys or replaces resources and is not applied or when `drift: "true"` finds drift, `4` on an AWS, IO or network error. The [commands reference](commands.md#exit-codes) documents the codes.
 
-- A non-zero `check` stops the run before the plan; the JSON report is still written and exposed as `check-report`.
+- A non-zero `check` stops the run before the plan; the JSON report is still written and exposed as `check-report`. With `drift: "true"` that report is the array of drift blocks and exit `3` means at least one environment drifted.
 - `run plan` exits `3` on a destructive plan. In `plan` mode the action ends with exit `3`; in `plan-apply` mode it ends with exit `3` unless `apply-on-destroy` is `true`, in which case the apply step runs.
 - The apply step runs only in `plan-apply` mode, only against the saved plan of the same job, and never re-plans. It never passes `-auto-approve` and applies only the plan file with `tofu apply -input=false <plan>` behind the guard.
 

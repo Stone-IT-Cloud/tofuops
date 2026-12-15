@@ -128,7 +128,7 @@ func TestSetupCreatesEveryBucketStepInOrder(t *testing.T) {
 		if action.Action != ActionCreated {
 			t.Errorf("step %s = %q, want %q", action.ID, action.Action, ActionCreated)
 		}
-		if index < 8 {
+		if index < 7 {
 			if want := "s3://" + testBucket; action.Resource != want {
 				t.Errorf("step %s resource = %q, want %q", action.ID, action.Resource, want)
 			}
@@ -411,7 +411,7 @@ func TestSetupUsesTheKMSKeyWhenSSEIsKMS(t *testing.T) {
 	cfg := setupConfig(t, awsapi.EncryptionKMS)
 	bucket := &fakes.FakeBucket{}
 
-	actions, err := runSetup(t, cfg, Options{KMSKeyARN: testKMSKeyARN}, bucket)
+	actions, err := runSetup(t, cfg, Options{}, bucket)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -422,21 +422,83 @@ func TestSetupUsesTheKMSKeyWhenSSEIsKMS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetEncryption: %v", err)
 	}
-	want := awsapi.Encryption{Algorithm: awsapi.EncryptionKMS, KMSKeyID: testKMSKeyARN, BucketKeyEnabled: true}
+	want := awsapi.Encryption{Algorithm: awsapi.EncryptionKMS, KMSKeyID: cfg.KMSAliasResourceARN("dev"), BucketKeyEnabled: true}
 	if encryption != want {
 		t.Errorf("encryption = %+v, want %+v", encryption, want)
 	}
 }
 
-func TestSetupRefusesKMSWithoutAKeyBeforeAnyWrite(t *testing.T) {
+func TestSetupFreshAccountWithKMSConvergesInOneRun(t *testing.T) {
 	cfg := setupConfig(t, awsapi.EncryptionKMS)
 	bucket := &fakes.FakeBucket{}
 
-	_, err := runSetup(t, cfg, Options{}, bucket)
+	actions, err := runSetup(t, cfg, Options{}, bucket)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := actionNamed(t, actions, "encryption").Action; got != ActionCreated {
+		t.Errorf("encryption = %q, want %q", got, ActionCreated)
+	}
+	wantKey := cfg.KMSAliasResourceARN("dev")
+	encryption, err := bucket.GetEncryption(context.Background(), testBucket)
+	if err != nil {
+		t.Fatalf("GetEncryption: %v", err)
+	}
+	if want := (awsapi.Encryption{Algorithm: awsapi.EncryptionKMS, KMSKeyID: wantKey, BucketKeyEnabled: true}); encryption != want {
+		t.Errorf("encryption = %+v, want %+v", encryption, want)
+	}
+	fixture := setupFixtures[bucket]
+	if _, aliasErr := fixture.kms.GetAlias(context.Background(), cfg.KMSAliasARN("dev")); aliasErr != nil {
+		t.Errorf("KMS alias of dev = %v, want the created alias", aliasErr)
+	}
+	if steps := actionIDs(actions); slices.Index(steps, "kms:dev") > slices.Index(steps, "encryption") {
+		t.Errorf("step order = %v, want kms before encryption", steps)
+	}
+	bucket.Reset()
 
-	wantUsageError(t, err, "state_kms_key_arn")
-	if writes := bucket.MutatingCalls(); len(writes) != 0 {
-		t.Errorf("a missing KMS key wrote %v, want nothing", writes)
+	actions, err = runSetup(t, cfg, Options{}, bucket)
+	if err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	for _, action := range actions {
+		if action.Action != ActionUnchanged {
+			t.Errorf("second run step %s = %q, want %q", action.ID, action.Action, ActionUnchanged)
+		}
+	}
+}
+
+func TestSetupRepairsABucketEncryptionPointingAtAGarbageKMSKey(t *testing.T) {
+	cfg := setupConfig(t, awsapi.EncryptionKMS)
+	bucket := &fakes.FakeBucket{}
+	bucket.SeedBucket(testBucket, testRegion)
+	bucket.SeedVersioning(testBucket, awsapi.VersioningEnabled)
+	bucket.SeedEncryption(testBucket, awsapi.Encryption{
+		Algorithm:        awsapi.EncryptionKMS,
+		KMSKeyID:         "<set the state KMS key ARN from tofuops setup>",
+		BucketKeyEnabled: true,
+	})
+
+	actions, err := runSetup(t, cfg, Options{}, bucket)
+
+	if err != nil {
+		t.Fatalf("Run over a garbage default encryption: %v", err)
+	}
+	if got := lastPutOptions(t, bucket, lockObject).ServerSideEncryption; got != awsapi.EncryptionAES256 {
+		t.Errorf("lock ServerSideEncryption = %q, want %q", got, awsapi.EncryptionAES256)
+	}
+	if got := actionNamed(t, actions, "kms:dev").Action; got != ActionCreated {
+		t.Errorf("kms:dev = %q, want %q", got, ActionCreated)
+	}
+	if got := actionNamed(t, actions, "encryption").Action; got != ActionUpdated {
+		t.Errorf("encryption = %q, want %q", got, ActionUpdated)
+	}
+	wantKey := cfg.KMSAliasResourceARN("dev")
+	encryption, err := bucket.GetEncryption(context.Background(), testBucket)
+	if err != nil {
+		t.Fatalf("GetEncryption: %v", err)
+	}
+	if want := (awsapi.Encryption{Algorithm: awsapi.EncryptionKMS, KMSKeyID: wantKey, BucketKeyEnabled: true}); encryption != want {
+		t.Errorf("encryption = %+v, want %+v", encryption, want)
 	}
 }
 

@@ -99,7 +99,7 @@ func identityActionIDs(envs ...string) []string {
 	}
 	ids := make([]string, 0, 12+5*len(envs))
 	ids = append(ids,
-		"bucket", "versioning", "encryption", "public-access-block", "ownership",
+		"bucket", "versioning", "public-access-block", "ownership",
 		"bucket-policy", "lifecycle", "tags", "oidc", "role:plan", "attach:plan")
 	for _, env := range envs {
 		ids = append(ids, "role:deploy:"+env, "attach:deploy:"+env)
@@ -107,7 +107,7 @@ func identityActionIDs(envs ...string) []string {
 	for _, env := range envs {
 		ids = append(ids, "kms:"+env, "kms-alias:"+env)
 	}
-	ids = append(ids, "inline:plan")
+	ids = append(ids, "encryption", "inline:plan")
 	for _, env := range envs {
 		ids = append(ids, "inline:deploy:"+env)
 	}
@@ -153,8 +153,8 @@ func (f *identityFixture) assertFreshIdentity(t *testing.T, cfg *config.Config) 
 	if err != nil {
 		t.Fatalf("GetOpenIDConnectProvider: %v", err)
 	}
-	if provider.URL != oidcProviderURL || !slices.Contains(provider.ClientIDs, oidcAudience) {
-		t.Errorf("OIDC provider = %+v, want the GitHub URL and the sts.amazonaws.com audience", provider)
+	if provider.URL != oidcProviderHost || !slices.Contains(provider.ClientIDs, oidcAudience) {
+		t.Errorf("OIDC provider = %+v, want the GitHub host in the AWS shape and the sts.amazonaws.com audience", provider)
 	}
 
 	planAction, err := f.iam.GetRole(ctx, cfg.PlanRoleName())
@@ -463,6 +463,47 @@ func TestSetupReusesAnExistingOIDCProvider(t *testing.T) {
 		t.Errorf("IAM calls = %v, want ListOpenIDConnectProviders and GetOpenIDConnectProvider", f.iam.Calls)
 	}
 	f.assertFreshIdentity(t, cfg)
+}
+
+func TestSetupSkipsAnOIDCProviderForAnotherURLAndCreatesGitHub(t *testing.T) {
+	cfg := identityConfig(t, "")
+	f := newIdentityFixture()
+	otherARN := "arn:aws:iam::" + testAccount + ":oidc-provider/other.example.com"
+	f.iam.SeedOpenIDProvider(awsapi.OpenIDProvider{
+		ARN: otherARN, URL: "https://other.example.com", ClientIDs: []string{oidcAudience},
+	})
+
+	actions, err := f.run(t, cfg, Options{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := actionNamed(t, actions, "oidc").Action; got != ActionCreated {
+		t.Errorf("oidc = %q, want %q", got, ActionCreated)
+	}
+	if !slices.Contains(f.iam.Calls, "CreateOpenIDConnectProvider "+oidcProviderURL) {
+		t.Errorf("IAM calls = %v, want CreateOpenIDConnectProvider for the GitHub URL", f.iam.Calls)
+	}
+	other, err := f.iam.GetOpenIDConnectProvider(context.Background(), otherARN)
+	if err != nil {
+		t.Fatalf("the provider for another URL is gone: %v", err)
+	}
+	if other.URL != "other.example.com" {
+		t.Errorf("other provider = %+v, want its URL untouched", other)
+	}
+}
+
+func TestNormalizeOIDCProviderURLIgnoresSchemeTrailingSlashAndCase(t *testing.T) {
+	urls := []string{
+		oidcProviderURL,
+		"http://token.actions.githubusercontent.com/",
+		"TOKEN.ACTIONS.GITHUBUSERCONTENT.COM/",
+		"https://Token.Actions.GitHubUserContent.com/",
+	}
+	for _, raw := range urls {
+		if got := NormalizeOIDCProviderURL(raw); got != oidcProviderHost {
+			t.Errorf("NormalizeOIDCProviderURL(%q) = %q, want %q", raw, got, oidcProviderHost)
+		}
+	}
 }
 
 func TestSetupFailsWhenTheOIDCProviderLacksTheAudience(t *testing.T) {

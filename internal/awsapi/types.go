@@ -109,6 +109,10 @@ type PutOptions struct {
 	VersionID string
 	// ContentType is the MIME type stored with the object.
 	ContentType string
+	// ServerSideEncryption is the explicit server-side encryption algorithm of
+	// the object, such as "AES256". An empty value leaves the object under the
+	// bucket default encryption.
+	ServerSideEncryption string
 }
 
 // LifecycleRules is the typed model of the lifecycle rules tofuops manages on

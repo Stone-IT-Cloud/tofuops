@@ -29,6 +29,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- `tofuops setup` reuses an existing GitHub Actions OIDC provider by comparing the normalized URL (scheme, case and trailing slash ignored), so a provider created outside tofuops no longer fails with `EntityAlreadyExists`; `check` uses the same normalized comparison.
+- `tofuops setup` no longer reads `state_kms_key_arn` from the env tfvars and refuses an invalid KMS key identifier with exit 2 naming the value. For `state.sse: aws:kms`, it creates the per-environment key and alias before setting the bucket default encryption to the environment alias ARN, converging a fresh account in one run, and writes the setup lock object with explicit `AES256` server-side encryption so a bucket whose default encryption points at a nonexistent key can still be locked and repaired.
 - Release tag publication retries a rejected push and never reuses a tag that points at another commit.
 - `run apply` refuses a plan whose SHA-256 is not recorded by a `run plan` of the same environment instead of applying a modified or stale plan file.
 - The release workflow is bound to the verified commit of the successful CI run, so a moving `main` tip cannot change what is tagged.

@@ -31,10 +31,20 @@ type fakeRole struct {
 	attached []string
 }
 
-// SeedOpenIDProvider registers a provider without recording a call.
+// SeedOpenIDProvider registers a provider without recording a call. The URL
+// is stored in the AWS shape IAM reports: without scheme or trailing slash.
 func (f *FakeIAM) SeedOpenIDProvider(provider awsapi.OpenIDProvider) {
 	f.ensure()
+	provider.URL = awsShapeURL(provider.URL)
 	f.providers[provider.ARN] = provider
+}
+
+// awsShapeURL returns url the way IAM reports an OIDC provider URL: without
+// scheme or trailing slash.
+func awsShapeURL(rawURL string) string {
+	trimmed := strings.TrimPrefix(rawURL, "https://")
+	trimmed = strings.TrimPrefix(trimmed, "http://")
+	return strings.TrimSuffix(trimmed, "/")
 }
 
 // SeedRole stores a role with an empty inline policy set.
@@ -99,7 +109,7 @@ func (f *FakeIAM) CreateOpenIDConnectProvider(ctx context.Context, provider awsa
 	if err := f.injected("CreateOpenIDConnectProvider"); err != nil {
 		return "", err
 	}
-	arn := fmt.Sprintf("arn:aws:iam::%s:oidc-provider/%s", accountOrDefault(f.Account), strings.TrimPrefix(provider.URL, "https://"))
+	arn := fmt.Sprintf("arn:aws:iam::%s:oidc-provider/%s", accountOrDefault(f.Account), awsShapeURL(provider.URL))
 	if _, exists := f.providers[arn]; exists {
 		return "", awsapi.ErrAlreadyExists
 	}

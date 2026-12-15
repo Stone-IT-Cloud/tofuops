@@ -164,6 +164,18 @@ func TestFakeBucketPutObjectIsReadBack(t *testing.T) {
 	}
 }
 
+func TestFakeBucketPutObjectRecordsServerSideEncryption(t *testing.T) {
+	fake := &fakes.FakeBucket{}
+	fake.SeedBucket(testBucket, "us-east-1")
+	opts := awsapi.PutOptions{ServerSideEncryption: awsapi.EncryptionAES256}
+	if _, err := fake.PutObject(context.Background(), testBucket, "lock", []byte("body"), opts); err != nil {
+		t.Fatalf("PutObject: %v", err)
+	}
+	if len(fake.Puts) != 1 || fake.Puts[0].Options.ServerSideEncryption != awsapi.EncryptionAES256 {
+		t.Errorf("Puts = %+v, want one PutObject with AES256", fake.Puts)
+	}
+}
+
 func TestFakeBucketPutObjectKeepsEarlierVersions(t *testing.T) {
 	fake := newVersionedBucket(t)
 	ctx := context.Background()

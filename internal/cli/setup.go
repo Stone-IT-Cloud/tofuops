@@ -14,7 +14,6 @@ import (
 	"github.com/Stone-IT-Cloud/tofuops/internal/backend"
 	"github.com/Stone-IT-Cloud/tofuops/internal/config"
 	"github.com/Stone-IT-Cloud/tofuops/internal/exitcode"
-	"github.com/Stone-IT-Cloud/tofuops/internal/hclrepo"
 )
 
 // setupCommandName is the name setup records in the audit log.
@@ -100,10 +99,7 @@ func runSetup(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	opts, err := setupOptions(fs, cfg, env, identity)
-	if err != nil {
-		return appendFailedSetup(writer, setupRecord(cfg, env, identity, exitCodeOf(err), start), err)
-	}
+	opts := setupOptions(fs, env, identity)
 	actions, reported, failure := reconcileAndReport(ctx, fs, cfg, opts, ports, stdout, identity)
 	if failure != nil {
 		return failSetup(writer, setupRecord(cfg, env, identity, exitCodeOf(failure), start), failure, reported, stderr)
@@ -137,40 +133,15 @@ func setupConfig(fs *flag.FlagSet) (*config.Config, string, error) {
 }
 
 // setupOptions builds the backend options of the run: the caller ARN is the
-// lock holder, and aws:kms needs the state KMS key ARN of the env in scope.
-func setupOptions(fs *flag.FlagSet, cfg *config.Config, env string, identity awsapi.Identity) (backend.Options, error) {
-	opts := backend.Options{
+// lock holder. The state KMS key comes from the environment alias ARN, never
+// from the repository tfvars.
+func setupOptions(fs *flag.FlagSet, env string, identity awsapi.Identity) backend.Options {
+	return backend.Options{
 		Env:    env,
 		DryRun: boolFlag(fs, "dry-run"),
 		Holder: identity.ARN,
 		Repo:   flagString(fs, "repo"),
 	}
-	if cfg.State.SSE != awsapi.EncryptionKMS {
-		return opts, nil
-	}
-	keyARN, err := setupKMSKeyARN(cfg, flagString(fs, "repo"), env)
-	if err != nil {
-		return opts, err
-	}
-	opts.KMSKeyARN = keyARN
-	return opts, nil
-}
-
-// setupKMSKeyARN reads state_kms_key_arn from the tfvars file of env. Without
-// --env the first configured environment selects the key.
-func setupKMSKeyARN(cfg *config.Config, repoRoot, env string) (string, error) {
-	if env == "" {
-		env = cfg.Envs()[0]
-	}
-	repo, err := hclrepo.Load(repoRoot, cfg.Repo.TFDir, cfg.Repo.TFVarsDir)
-	if err != nil {
-		return "", err
-	}
-	tfvars, err := repo.Tfvars(env)
-	if err != nil {
-		return "", err
-	}
-	return tfvars.Attributes[tfvarsKMSKeyField], nil
 }
 
 // reportSetup prints the actions of the run: one action line each plus a

@@ -127,8 +127,10 @@ func checkStale(name string, body []byte, now time.Time) error {
 // putLock writes the lock document under the given condition: an empty
 // condition writes unconditionally. Acquire writes with IfNoneMatch "*", which
 // is what makes the first acquire exclusive; a stale takeover writes with
-// IfMatch on the ETag it read. The returned metadata carries the version this
-// run wrote, so release deletes exactly that version.
+// IfMatch on the ETag it read. The object is always written with explicit
+// AES256 server-side encryption, so taking the lock never depends on the bucket
+// default encryption. The returned metadata carries the version this run wrote,
+// so release deletes exactly that version.
 func putLock(ctx context.Context, bucket awsapi.BucketAPI, name, holder string, condition awsapi.PutOptions) (awsapi.ObjectMeta, error) {
 	document := lockDocument{
 		Holder:     holder,
@@ -140,6 +142,7 @@ func putLock(ctx context.Context, bucket awsapi.BucketAPI, name, holder string, 
 		return awsapi.ObjectMeta{}, exitcode.AWSf("encode the setup lock document: %v", err)
 	}
 	condition.ContentType = lockContentType
+	condition.ServerSideEncryption = awsapi.EncryptionAES256
 	meta, err := bucket.PutObject(ctx, name, lockObjectKey, body, condition)
 	if err != nil {
 		return awsapi.ObjectMeta{}, err

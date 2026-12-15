@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi"
 	"github.com/Stone-IT-Cloud/tofuops/internal/config"
@@ -330,7 +331,7 @@ func ensureDiscoveredOIDC(ctx context.Context, rec *Reconciler, cfg *config.Conf
 		if getErr != nil {
 			return awsError("read OIDC provider "+arn, getErr)
 		}
-		if provider.URL != oidcProviderURL {
+		if NormalizeOIDCProviderURL(provider.URL) != NormalizeOIDCProviderURL(oidcProviderURL) {
 			continue
 		}
 		if provider.ARN == "" {
@@ -339,6 +340,15 @@ func ensureDiscoveredOIDC(ctx context.Context, rec *Reconciler, cfg *config.Conf
 		return acceptOIDCProvider(rec, provider)
 	}
 	return createOIDCProvider(ctx, rec, cfg)
+}
+
+// NormalizeOIDCProviderURL returns the provider URL without scheme, trailing
+// slash or case, so the host-only value IAM reports matches the GitHub URL.
+func NormalizeOIDCProviderURL(rawURL string) string {
+	normalized := strings.ToLower(strings.TrimSpace(rawURL))
+	normalized = strings.TrimPrefix(normalized, "https://")
+	normalized = strings.TrimPrefix(normalized, "http://")
+	return strings.TrimRight(normalized, "/")
 }
 
 // acceptOIDCProvider records the resolved provider when it carries the AWS

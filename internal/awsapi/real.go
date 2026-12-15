@@ -360,7 +360,17 @@ func (b *RealBucket) GetObject(ctx context.Context, bucket, key, versionID strin
 
 // PutObject writes body and returns the metadata of the version S3 created.
 func (b *RealBucket) PutObject(ctx context.Context, bucket, key string, body []byte, opts PutOptions) (ObjectMeta, error) {
-	out, err := b.client.PutObject(ctx, &s3.PutObjectInput{
+	out, err := b.client.PutObject(ctx, putObjectInput(bucket, key, body, opts))
+	if err != nil {
+		return ObjectMeta{}, opError("s3 PutObject", objectTarget(bucket, key), err)
+	}
+	return objectMetaFromSDK(out.VersionId, out.ETag, aws.Int64(int64(len(body))), nil), nil
+}
+
+// putObjectInput builds the PutObject request, carrying the explicit
+// server-side encryption when the caller set one.
+func putObjectInput(bucket, key string, body []byte, opts PutOptions) *s3.PutObjectInput {
+	input := &s3.PutObjectInput{
 		Bucket:        aws.String(bucket),
 		Key:           aws.String(key),
 		Body:          bytes.NewReader(body),
@@ -368,11 +378,11 @@ func (b *RealBucket) PutObject(ctx context.Context, bucket, key string, body []b
 		IfNoneMatch:   optionalString(opts.IfNoneMatch),
 		IfMatch:       optionalString(opts.IfMatch),
 		ContentType:   optionalString(opts.ContentType),
-	})
-	if err != nil {
-		return ObjectMeta{}, opError("s3 PutObject", objectTarget(bucket, key), err)
 	}
-	return objectMetaFromSDK(out.VersionId, out.ETag, aws.Int64(int64(len(body))), nil), nil
+	if opts.ServerSideEncryption != "" {
+		input.ServerSideEncryption = s3types.ServerSideEncryption(opts.ServerSideEncryption)
+	}
+	return input
 }
 
 // DeleteObject removes one object version, or the whole key when versionID is

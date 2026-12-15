@@ -8,7 +8,19 @@ This guide explains how `tofuops` keeps your state backend safe: what the approv
 
 The single exception is the setup lock. `internal/backend/lock.go` writes the object `tofuops/setup.lock` in the state bucket before reconciling and deletes that object — the exact version it wrote — when the run ends. That `DeleteObject` is the only delete call in the package, it targets the version this run wrote, and it is the one selector the AST scan whitelists. A lock write that returned no version refuses to release instead of deleting by key, because that would leave a delete marker that hides a successor's lock.
 
-Every destructive operation on the roadmap (teardown, state rebuild) lives behind `internal/state/approval.go` instead. It requires a typed confirmation of the resource name, plus `TOFUOPS_ALLOW_DESTROY=1` for non-interactive runs, and it takes a backup first: if the backup fails, the operation never starts.
+Every destructive state operation — `state restore` and `lock release` today, `teardown` and `run apply` next — lives behind `internal/state/approval.go`. `Require(a Approval) error` is the only code in the repository that reads `TOFUOPS_ALLOW_DESTROY`:
+
+- A non-interactive run succeeds only when `TOFUOPS_ALLOW_DESTROY=1` is set **and** `--confirm=<resource>` equals the resource name (`--env` for state and lock commands). The environment variable alone without a matching confirmation fails with exit 2, and a non-interactive run without the environment variable fails with `destructive operation requires a TTY confirmation or TOFUOPS_ALLOW_DESTROY=1 with --confirm=<resource>`.
+- An interactive run writes the prompt to stdout, reads one line and compares the trimmed answer to the resource name exactly; any mismatch, including an empty line, fails with `approval aborted: expected "<resource>"` and exit 2.
+- Every refusal happens before any destructive or mutating AWS call, so a denied restore issues no `PutObject` and a denied lock release issues no `DeleteObject`.
+
+`internal/state/approval.go` holds the helper; `internal/state/lock.go` is the only other file allowed a `Delete*` call besides `internal/awsapi/**` and `internal/backend/lock.go`, and the semgrep rule `tofuops-no-delete-outside-approval` whitelists exactly those three places. The lock release deletes only the current version of `<key>.tflock`, after the approval gate and after writing its backup; it never deletes the state object.
+
+### Fail-closed state backup
+
+No command overwrites or deletes state or a lock without a verified local backup first. `state.BackupState` downloads the newest state object, rejects an empty body with `state object <key> is empty`, computes the SHA-256 and size, and writes the `.tfstate` copy, its `.json` manifest and the `latest.json` pointer. Any read or write failure — a refused `GetObject`, a full disk, an unwritable directory — returns exit 4 and the caller does not continue: a failed pre-restore backup issues no `PutObject`, and a failed lock backup issues no `DeleteObject`.
+
+The backup root is `$TOFUOPS_BACKUP_DIR` when set, otherwise `.tofuops/backups/<project>` relative to the current working directory. Backups live under `<backupDir>/<env>/` and are named `<UTC RFC3339Nano compact>-<versionID>.tfstate` with the same base name and `.json` manifest; `latest.json` always points at the newest backup. Restored content is recorded as `<backupDir>/<env>/restore-<timestamp>.tfstate` plus its `.json` manifest with the verified SHA-256 and the requested version ID. Lock backups live at `<backupDir>/<env>/locks/<timestamp>.lock.json` and carry the lock body and the object metadata (bucket, key, version ID, ETag, size, last-modified time, holder). Backup files are created with mode 0600 inside directories created with mode 0700. The backup root and the lock bodies are local operator data; `tofuops` never uploads a backup and never prints a secret value, only lock information and hashes.
 
 ## Identity: trust policies, KMS keys and roles
 

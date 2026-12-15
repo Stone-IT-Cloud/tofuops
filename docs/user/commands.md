@@ -213,3 +213,165 @@ JSON output:
 ```
 
 `secrets list` issues no mutating call. The `github` store lists secret names only. Each run appends one audit record with `command: "secrets list"`, the environment, the store kind, the entry, the key names, the result and the exit code.
+
+## state backup
+
+Download the current state object with its manifest and update the `latest.json` pointer, failing closed so a failed backup never leaves a manifest behind.
+
+```bash
+tofuops state backup --config tofuops.yaml --env <env> [--json]
+```
+
+Flags:
+
+- `--env <name>` — environment whose state object is backed up; required, and it must be one of the configured `envs`.
+- `--config <path>` — path to `tofuops.yaml`; defaults to `tofuops.yaml` in the working directory.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on success; 2 when `--env` is missing, the configuration is invalid or the environment is not configured; 4 when the state read fails, the body is empty (`state object <key> is empty`) or a backup file cannot be written.
+
+`state backup` downloads the newest version of `s3://<bucket>/<prefix>/<env>/<key>`, computes its SHA-256 and size, and writes `<backupDir>/<env>/<timestamp>-<versionID>.tfstate`, the matching `.json` manifest and `<backupDir>/<env>/latest.json`. `backupDir` is `$TOFUOPS_BACKUP_DIR` when set, otherwise `.tofuops/backups/<project>` relative to the current working directory. Backup directories are created with mode 0700 and files with mode 0600. The command issues no mutating AWS call. Each run appends one audit record with `command: "state backup"`, the environment, the bucket, the result and the exit code.
+
+Text output:
+
+```
+backup .tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate version=v1 sha256=<hex> size=1234
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"env":"dev","bucket":"linia-tfstate-454334563305","key":"tofuops/dev/terraform.tfstate","version_id":"v1","sha256":"<hex>","size":1234,"path":".tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate"}
+```
+
+## state list
+
+List the stored S3 versions of one environment's state object, newest first, without issuing a mutating call.
+
+```bash
+tofuops state list --config tofuops.yaml --env <env> [--json]
+```
+
+Flags:
+
+- `--env <name>` — environment whose state versions are listed; required, and it must be one of the configured `envs`.
+- `--config <path>` — path to `tofuops.yaml`; defaults to `tofuops.yaml` in the working directory.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on success, including an object with no versions; 2 when `--env` is missing, the configuration is invalid or the environment is not configured; 4 on an AWS read error.
+
+`state list` lists only versions of the exact state key, never the sibling `.tflock` or other keys under the prefix. It issues no mutating AWS call. Each run appends one audit record with `command: "state list"`, the environment, the bucket, the result and the exit code.
+
+Text output:
+
+```
+VERSION_ID  LAST_MODIFIED  SIZE  LATEST
+v2  2026-01-02T15:04:05Z  1234  true
+v1  2026-01-01T10:00:00Z  1180  false
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"env":"dev","key":"tofuops/dev/terraform.tfstate","versions":[{"version_id":"v2","last_modified":"2026-01-02T15:04:05Z","size":1234,"latest":true,"delete_marker":false}]}
+```
+
+## state restore
+
+Restore a previous state version as a new S3 version, after first backing up the current state and behind the approval gate.
+
+```bash
+tofuops state restore --config tofuops.yaml --env <env> --version-id <id> --confirm=<env> [--json]
+```
+
+Flags:
+
+- `--env <name>` — environment whose state is restored; required, and it must be one of the configured `envs`.
+- `--config <path>` — path to `tofuops.yaml`; defaults to `tofuops.yaml` in the working directory.
+- `--version-id <id>` — the version ID to restore; required and it must exist for the state key.
+- `--confirm <env>` — confirm the destructive overwrite with the exact environment name.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on success; 2 when `--env` or `--version-id` is missing, the environment is not configured, the version ID does not exist for the key (`state version "<id>" does not exist for <key>`), or the approval gate refuses the run — a non-interactive run needs both `--confirm=<env>` and `TOFUOPS_ALLOW_DESTROY=1`, and an interactive mismatch answers `approval aborted: expected "<env>"`; 4 on an AWS read or write error, including a failed pre-restore backup or an empty state body.
+
+`state restore` validates the approval before any AWS call, verifies the version ID exists, backs up the current state with `state backup` (fail-closed: if the backup fails, no `PutObject` is issued), downloads the requested version, records its SHA-256 in `<backupDir>/<env>/restore-<timestamp>.tfstate` plus `<backupDir>/<env>/restore-<timestamp>.json`, and writes the body back with `PutObject` as a new version so the version lineage is preserved. The approval contract is described in [security.md](security.md#the-approval-contract). Each run appends one audit record with `command: "state restore"`, `state_version_before`, `state_version_after`, the environment, the bucket, the result and the exit code.
+
+Text output:
+
+```
+restored tofuops/dev/terraform.tfstate from v1 to new version v3 (backup .tofuops/backups/linia/dev/20260102T150405.000000000Z-v2.tfstate)
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"env":"dev","from_version_id":"v1","new_version_id":"v3","backup_path":".tofuops/backups/linia/dev/20260102T150405.000000000Z-v2.tfstate","sha256":"<hex>"}
+```
+
+## lock status
+
+Report whether the S3 state lock object is held, by whom, for how long and whether it is stale, without mutating anything.
+
+```bash
+tofuops lock status --config tofuops.yaml --env <env> [--json]
+```
+
+Flags:
+
+- `--env <name>` — environment whose lock is inspected; required, and it must be one of the configured `envs`.
+- `--config <path>` — path to `tofuops.yaml`; defaults to `tofuops.yaml` in the working directory.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on success, including no lock object; 2 when `--env` is missing, the configuration is invalid or the environment is not configured; 4 on an AWS read error.
+
+`lock status` reads `<key>.tflock` with `HeadObject` and `GetObject`. The holder and timestamp come from the lock body (`holder`/`since` or the OpenTofu `Who`/`Created` fields), falling back to the object's last-modified time. A lock older than 30 minutes reports `stale: true`. It issues no mutating AWS call. Each run appends one audit record with `command: "lock status"`, the environment, the bucket, the result and the exit code.
+
+Text output with no lock:
+
+```
+no lock
+```
+
+Text output with a lock includes its body:
+
+```
+lock held since 2026-01-02T15:04:05Z (31m0s) by alice
+{"holder":"alice","since":"2026-01-02T15:04:05Z"}
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"env":"dev","present":true,"holder":"alice","since":"2026-01-02T15:04:05Z","age_seconds":1860,"stale":true,"body":"{\"holder\":\"alice\",\"since\":\"2026-01-02T15:04:05Z\"}"}
+```
+
+## lock release
+
+Back up the lock body and object metadata, then delete only the current `.tflock` object, behind the same approval gate as `state restore`.
+
+```bash
+tofuops lock release --config tofuops.yaml --env <env> --confirm=<env> [--json]
+```
+
+Flags:
+
+- `--env <name>` — environment whose lock is released; required, and it must be one of the configured `envs`.
+- `--config <path>` — path to `tofuops.yaml`; defaults to `tofuops.yaml` in the working directory.
+- `--confirm <env>` — confirm the release with the exact environment name.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 on success; 2 when `--env` is missing, the environment is not configured, the approval gate refuses the run, or no lock exists (`no lock object at <key>.tflock`); 4 on an AWS read or delete error, including a failed backup (which leaves the lock untouched).
+
+`lock release` enforces the approval contract before any AWS call, reads the lock, prints its body in text mode, saves the body and object metadata to `<backupDir>/<env>/locks/<timestamp>.lock.json` before deleting anything, and then deletes only the current version of `<key>.tflock` — never the state object and never another lock. The backup file is mode 0600 in a 0700 directory. Each run appends one audit record with `command: "lock release"`, the environment, the bucket, the result and the exit code.
+
+Text output starts with the lock body, then:
+
+```
+released lock held by alice (backup .tofuops/backups/linia/dev/locks/20260102T150405.000000000Z.lock.json)
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"env":"dev","released":true,"lock_backup_path":".tofuops/backups/linia/dev/locks/20260102T150405.000000000Z.lock.json","holder":"alice"}
+```

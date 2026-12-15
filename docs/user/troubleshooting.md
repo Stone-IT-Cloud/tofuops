@@ -44,3 +44,15 @@ The payload value contains a ``\n`` or ``\r``. A `TF_VAR_*` environment variable
 ## The store refuses the write (AccessDenied)
 
 A write failure exits 4 and keeps the AWS error, naming only the store kind and the entry. Check the write permissions of the secret operator described in [secrets.md](secrets.md#write-only-operators): `ssm:PutParameter` plus `kms:Encrypt`/`kms:GenerateDataKey` for `ssm`; `secretsmanager:PutSecretValue` and, when the secret must be created or replaced without a read, `secretsmanager:DescribeSecret` and `secretsmanager:CreateSecret`, plus `kms:Encrypt` for `sm`.
+
+## lock held
+
+`tofuops lock status --config tofuops.yaml --env dev` reports the lock object `<key>.tflock` with its holder, `since` timestamp, age and body. A lock younger than 30 minutes is fresh: wait for the run holding it to finish, or confirm with its holder before touching anything. A lock older than 30 minutes reports `stale: true` — for example when a `tofu` run or CI job was interrupted. `tofuops lock release --config tofuops.yaml --env dev --confirm=dev` (with `TOFUOPS_ALLOW_DESTROY=1` in a non-interactive shell) prints the body, saves it to the backup directory, and only then deletes that `.tflock` version. When no lock exists the command reports `no lock object at <key>.tflock` and exits 2 without deleting anything.
+
+## restore refused without confirmation
+
+`tofuops state restore` and `tofuops lock release` require a typed confirmation of the environment name before any AWS call. In an interactive terminal the command prompts for it; a mismatch or an empty answer fails with `approval aborted: expected "dev"` and exit 2. In a non-interactive shell set both `--confirm=<env>` and `TOFUOPS_ALLOW_DESTROY=1`; without the environment variable the command fails with `destructive operation requires a TTY confirmation or TOFUOPS_ALLOW_DESTROY=1 with --confirm=<resource>`, and with only the variable it still requires a matching `--confirm`. Nothing was changed and no mutating AWS call was issued. See [security.md](security.md#the-approval-contract) for the full approval contract and [commands.md](commands.md#state-restore) for the restore flow.
+
+## state object <key> is empty
+
+The state object exists in S3 but its body is zero bytes. `state backup` and `state restore` refuse to write an empty backup or restore empty content (`state object <key> is empty`, exit 4), so no manifest and no new version is created. Check the bucket version history with `tofuops state list --config tofuops.yaml --env dev` and restore a non-empty version instead.

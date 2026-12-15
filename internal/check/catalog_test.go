@@ -22,6 +22,7 @@ var expectedCatalogue = []struct {
 	{"KM-001", SeverityFail}, {"KM-002", SeverityFail}, {"KM-003", SeverityFail}, {"KM-004", SeverityWarn},
 	{"ID-001", SeverityFail}, {"ID-002", SeverityFail}, {"ID-003", SeverityFail},
 	{"ID-004", SeverityFail}, {"ID-005", SeverityFail}, {"ID-006", SeverityWarn},
+	{"IAM-001", SeverityFail},
 	{"SEC-001", SeverityFail}, {"SEC-002", SeverityFail}, {"SEC-004", SeverityFail}, {"SEC-005", SeverityWarn},
 	{"REPO-001", SeverityFail}, {"REPO-002", SeverityFail}, {"REPO-003", SeverityWarn},
 	{"REPO-004", SeverityWarn}, {"REPO-005", SeverityFail}, {"REPO-006", SeverityFail},

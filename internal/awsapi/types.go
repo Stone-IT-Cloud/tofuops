@@ -64,6 +64,15 @@ type Identity struct {
 	UserID  string
 }
 
+// SimulationResult is the simulated IAM decision for one action of a principal.
+// Decision carries the raw evaluation decision ("allowed", "explicitDeny" or
+// "implicitDeny") so a caller can report it without importing SDK types.
+type SimulationResult struct {
+	Action   string
+	Allowed  bool
+	Decision string
+}
+
 // ObjectMeta describes one stored object version without its body.
 type ObjectMeta struct {
 	VersionID    string

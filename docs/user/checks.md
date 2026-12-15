@@ -31,6 +31,7 @@ This table lists every check `tofuops check` runs, its severity, the condition t
 | ID-004 | FAIL | configured permissions boundary not attached to a deploy role | run `tofuops setup` |
 | ID-005 | FAIL | plan or deploy role inline policy differs from the desired document (normalised JSON) | run `tofuops setup` |
 | ID-006 | WARN | managed roles carry inline or attached policies that `tofuops` does not manage | remove or detach the foreign policy manually; `tofuops` never detaches it |
+| IAM-001 | FAIL | `iam:SimulatePrincipalPolicy` reports one or more missing actions required by `tofuops setup` (or the caller cannot simulate, which warns) | grant the missing actions listed under Bootstrap permissions in docs/user/security.md#bootstrap-permissions |
 | SEC-001 | FAIL | secret source unreachable (per `secrets.kind`; `none` skips) | fix the credentials or store configuration and run `tofuops setup` |
 | SEC-002 | FAIL | a `sensitive = true` variable in `variables.tf` has no key in the stored payload (or GitHub environment list) | run `tofuops secrets add --env <env> --replace --from-file payload.json` |
 | SEC-004 | FAIL | stored payload (`ssm`/`sm`) is not a JSON object, or `github` lacks the token needed to list names | fix the stored payload with `tofuops secrets add --env <env> --replace --from-file payload.json` or provide a GitHub token |

@@ -38,6 +38,8 @@ This manual lists every `tofuops` command, its flags, its exit codes and the JSO
 
 Create or repair the OpenTofu S3 state backend — the bucket and its S3 configuration, one KMS key per environment with rotation and its alias, the GitHub OIDC provider, the plan and deploy roles with their trust and inline policies and managed attachments, and the optional DynamoDB lock table — idempotently, with a dry run, a concurrency lock and a machine-readable action report.
 
+The identity that runs `setup` needs the bootstrap admin IAM permissions for the first run and the steady state profile for reruns; [Bootstrap permissions](security.md#bootstrap-permissions) lists the exact actions grouped by resource family. Verify the caller first with `tofuops check`: the `IAM-001` check simulates the configured environment's action set with `iam:SimulatePrincipalPolicy` and reports the missing actions.
+
 ```bash
 tofuops setup --config tofuops.yaml [--env <env>] [--dry-run] [--json] [--repo <path>]
 ```
@@ -102,7 +104,7 @@ Flags:
 
 Exit codes: 0 when no finding has severity `FAIL`; 1 when at least one finding is `FAIL` (`--json` still prints its one document); 2 when the configuration is invalid, the file is missing, or `--env` is not configured; 4 on an AWS, IO or network error that prevents the run. A port error that only affects one check becomes a `FAIL` finding carrying the error text in `observed`, not exit 4.
 
-`check` is strictly read-only: it issues no mutating AWS call, and every AWS port failure is reported as a finding instead of aborting the rest of the catalogue. The catalogue covers the AWS account and profile (`AWS-*`), the state bucket (`BK-*`), the lock mode and DynamoDB table (`LK-*`), the state object and its versions (`ST-*`), the KMS keys and aliases (`KM-*`), the GitHub OIDC provider and IAM roles (`ID-*`), secret stores and payload keys (`SEC-*`), the OpenTofu repository (`REPO-*`) and the audit log path (`AUD-001`). [checks.md](checks.md) is generated from `tofuops check --list --markdown` and lists every ID, severity, condition and remediation; the secret checks never print a payload value. Findings are sorted by ID and then resource.
+`check` is strictly read-only: it issues no mutating AWS call, and every AWS port failure is reported as a finding instead of aborting the rest of the catalogue. The catalogue covers the AWS account and profile (`AWS-*`), the state bucket (`BK-*`), the lock mode and DynamoDB table (`LK-*`), the state object and its versions (`ST-*`), the KMS keys and aliases (`KM-*`), the GitHub OIDC provider and IAM roles (`ID-*`), the caller's bootstrap permissions (`IAM-001`), secret stores and payload keys (`SEC-*`), the OpenTofu repository (`REPO-*`) and the audit log path (`AUD-001`). [checks.md](checks.md) is generated from `tofuops check --list --markdown` and lists every ID, severity, condition and remediation; the secret checks never print a payload value. Findings are sorted by ID and then resource.
 
 Text output groups findings by severity, one line per finding, followed by the summary line:
 

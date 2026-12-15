@@ -281,8 +281,8 @@ func TestFakeIAMRecordsEveryPortMethod(t *testing.T) {
 	fake.Reset()
 
 	steps := iamRecorderSteps(fake, providerARN, policyARN)
-	if len(steps) != 13 {
-		t.Fatalf("the recorder test covers %d methods, want the 13 of IAMAPI", len(steps))
+	if len(steps) != 14 {
+		t.Fatalf("the recorder test covers %d methods, want the 14 of IAMAPI", len(steps))
 	}
 	assertOneCallPerStep(t, &fake.Recorder, steps)
 }
@@ -309,6 +309,62 @@ func iamRecorderSteps(fake *fakes.FakeIAM, providerARN, policyARN string) []reco
 		{"ListAttachedRolePolicies", func() error { _, err := fake.ListAttachedRolePolicies(ctx, "tofuops-plan"); return err }},
 		{"AttachRolePolicy", func() error { return fake.AttachRolePolicy(ctx, "tofuops-plan", policyARN) }},
 		{"GetPolicyVersion", func() error { _, err := fake.GetPolicyVersion(ctx, policyARN); return err }},
+		{"SimulatePrincipalPolicy", func() error {
+			_, err := fake.SimulatePrincipalPolicy(ctx, "arn:aws:iam::111122223333:role/tofuops-plan", []string{"s3:GetObject"})
+			return err
+		}},
+	}
+}
+
+func TestFakeIAMSimulatePrincipalPolicySeedsDecisions(t *testing.T) {
+	fake := &fakes.FakeIAM{}
+	ctx := context.Background()
+	policyARN := "arn:aws:iam::111122223333:role/ci"
+
+	fake.DenyActions("s3:CreateBucket")
+	results, err := fake.SimulatePrincipalPolicy(ctx, policyARN, []string{"s3:CreateBucket", "iam:CreateRole"})
+	if err != nil {
+		t.Fatalf("SimulatePrincipalPolicy: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("results = %+v, want one per action", results)
+	}
+	assertFakeSimulationDecision(t, results[0], false)
+	assertFakeSimulationDecision(t, results[1], true)
+	if len(fake.Calls) != 1 || !strings.HasPrefix(fake.Calls[0], "SimulatePrincipalPolicy "+policyARN) {
+		t.Errorf("Calls = %v, want the simulated policy source recorded", fake.Calls)
+	}
+	if len(fake.MutatingCalls()) != 0 {
+		t.Errorf("MutatingCalls = %v, want simulation to be read-only", fake.MutatingCalls())
+	}
+
+	fake.AllowActions("s3:CreateBucket")
+	allowed, err := fake.SimulatePrincipalPolicy(ctx, policyARN, []string{"s3:CreateBucket"})
+	if err != nil || len(allowed) != 1 {
+		t.Fatalf("SimulatePrincipalPolicy after AllowActions = %+v, %v", allowed, err)
+	}
+	assertFakeSimulationDecision(t, allowed[0], true)
+}
+
+// assertFakeSimulationDecision checks one seeded decision.
+func assertFakeSimulationDecision(t *testing.T, result awsapi.SimulationResult, wantAllowed bool) {
+	t.Helper()
+	if result.Allowed != wantAllowed || result.Action == "" || result.Decision == "" {
+		t.Errorf("result = %+v, want allowed=%t with action and decision", result, wantAllowed)
+	}
+}
+
+func TestFakeIAMSimulatePrincipalPolicyErrorInjection(t *testing.T) {
+	fake := &fakes.FakeIAM{}
+	ctx := context.Background()
+	policyARN := "arn:aws:iam::111122223333:role/ci"
+
+	fake.SetError("SimulatePrincipalPolicy", awsapi.ErrAccessDenied)
+	if _, err := fake.SimulatePrincipalPolicy(ctx, policyARN, []string{"s3:CreateBucket"}); !errors.Is(err, awsapi.ErrAccessDenied) {
+		t.Errorf("SimulatePrincipalPolicy after SetError = %v, want ErrAccessDenied", err)
+	}
+	if len(fake.Calls) != 1 || !strings.HasPrefix(fake.Calls[0], "SimulatePrincipalPolicy "+policyARN) {
+		t.Errorf("failed call was not recorded: %v", fake.Calls)
 	}
 }
 

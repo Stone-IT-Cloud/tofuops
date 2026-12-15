@@ -781,6 +781,26 @@ func decodeIAMDocument(op, target string, document *string) (string, error) {
 	return decoded, nil
 }
 
+// SimulatePrincipalPolicy evaluates actions against the policies of
+// policySourceARN, following the paginated EvaluationResults to the last page.
+func (i *RealIAM) SimulatePrincipalPolicy(ctx context.Context, policySourceARN string, actions []string) ([]SimulationResult, error) {
+	paginator := iam.NewSimulatePrincipalPolicyPaginator(i.client, &iam.SimulatePrincipalPolicyInput{
+		PolicySourceArn: aws.String(policySourceARN),
+		ActionNames:     actions,
+	})
+	var results []SimulationResult
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(ctx)
+		if err != nil {
+			return nil, opError("iam SimulatePrincipalPolicy", policySourceARN, err)
+		}
+		for _, result := range page.EvaluationResults {
+			results = append(results, simulationResultFromSDK(result))
+		}
+	}
+	return results, nil
+}
+
 // RealDynamo adapts the DynamoDB lock table to the DynamoAPI port.
 type RealDynamo struct {
 	client *dynamodb.Client

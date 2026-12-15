@@ -60,7 +60,7 @@ var (
 	envPattern          = regexp.MustCompile(`^[a-z0-9-]+$`)
 	tablePattern        = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,255}$`)
 	oidcProviderPattern = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:oidc-provider/`)
-	arnPattern          = regexp.MustCompile(`^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:.+$`)
+	arnPattern          = regexp.MustCompile(`^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:([0-9]{12}|aws):.+$`)
 	semverPattern       = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 )
 

@@ -33,6 +33,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- `tofuops` accepts AWS-managed policy ARNs whose account field is the literal `aws` (`arn:aws:iam::aws:policy/AdministratorAccess`, `arn:aws:iam::aws:policy/service-role/...`, and the `aws-cn`/`aws-us-gov` partitions) in `deploy.permissions_boundary_arn`, `deploy.extra_managed_policy_arns` and `deploy.extra_deploy_managed_policy_arns`, while placeholders and malformed ARNs are still rejected with the same message shape.
+- `ST-004` counts the live versions of the state object again: `aws-sdk-go-v2/service/s3` v1.119.0 mis-parses a `ListObjectVersions` response that interleaves `Version` and `DeleteMarker` elements (it keeps only the last of each, so the state key looked like it had zero versions); the module is pinned to v1.118.1 and a stub-transport regression test guards the SDK parse path.
 - `tofuops run plan` and `tofuops run apply` run `tofu workspace select <env>` without `TF_WORKSPACE`, so OpenTofu no longer rejects the workspace step with the override error; `plan`, `show`, `apply` and `version` keep `TF_WORKSPACE=<env>`.
 - `tofuops setup` retries `kms:PutKeyPolicy` with a bounded exponential backoff only when AWS answers `MalformedPolicyDocumentException` naming invalid principals, covering IAM eventual consistency right after role creation; every other KMS error is attempted once.
 - `tofuops env scaffold --config` writes the `state_kms_key_arn` placeholder only when the repository declares a variable with that name, so `tofu` no longer warns about an undeclared variable.

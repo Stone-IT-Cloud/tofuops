@@ -326,9 +326,10 @@ func (f *identityFixture) attachedPolicies(t *testing.T, roleName string) []stri
 func TestSetupAttachesManagedPoliciesPerRole(t *testing.T) {
 	shared := "arn:aws:iam::" + testAccount + ":policy/shared"
 	deployOnly := "arn:aws:iam::" + testAccount + ":policy/deploy-only"
+	awsManaged := "arn:aws:iam::aws:policy/AdministratorAccess"
 	cfg := identityConfig(t, "deploy:\n"+
 		"  extra_managed_policy_arns:\n    - "+shared+"\n    - "+shared+"\n"+
-		"  extra_deploy_managed_policy_arns:\n    - "+deployOnly+"\n    - "+shared+"\n")
+		"  extra_deploy_managed_policy_arns:\n    - "+deployOnly+"\n    - "+awsManaged+"\n    - "+shared+"\n")
 	f := newIdentityFixture()
 
 	actions, err := f.run(t, cfg, Options{})
@@ -337,16 +338,22 @@ func TestSetupAttachesManagedPoliciesPerRole(t *testing.T) {
 	}
 	assertActionsHaveType(t, actions, ActionCreated)
 	planWant := []string{readOnlyAccessPolicyARN, shared}
-	deployWant := []string{readOnlyAccessPolicyARN, shared, deployOnly}
+	deployWant := []string{readOnlyAccessPolicyARN, shared, deployOnly, awsManaged}
 	assertRoleAttachCalls(t, f.iam.Calls, cfg.PlanRoleName(), planWant)
-	if attached := f.attachedPolicies(t, cfg.PlanRoleName()); slices.Contains(attached, deployOnly) {
-		t.Errorf("plan role attached policies = %v, must not contain deploy-only policy", attached)
+	planAttached := f.attachedPolicies(t, cfg.PlanRoleName())
+	for _, policy := range []string{deployOnly, awsManaged} {
+		if slices.Contains(planAttached, policy) {
+			t.Errorf("plan role attached policies = %v, must not contain deploy-only policy %s", planAttached, policy)
+		}
 	}
 	for _, env := range cfg.Envs() {
 		roleName := cfg.DeployRoleName(env)
 		assertRoleAttachCalls(t, f.iam.Calls, roleName, deployWant)
-		if attached := f.attachedPolicies(t, roleName); !slices.Contains(attached, deployOnly) {
-			t.Errorf("attached policies of %s = %v, want %s", roleName, attached, deployOnly)
+		attached := f.attachedPolicies(t, roleName)
+		for _, policy := range []string{deployOnly, awsManaged} {
+			if !slices.Contains(attached, policy) {
+				t.Errorf("attached policies of %s = %v, want %s", roleName, attached, policy)
+			}
 		}
 	}
 	f.reset()

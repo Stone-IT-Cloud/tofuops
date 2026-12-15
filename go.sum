@@ -52,8 +52,8 @@ github.com/aws/aws-sdk-go-v2/service/lambda v1.121.0 h1:N+7u67HmbdclGIuvAo7UeaBb
 github.com/aws/aws-sdk-go-v2/service/lambda v1.121.0/go.mod h1:REqWykRUKLUmuPEX5e2oRSxviaPJL48TwnF5banWHpI=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.75.0 h1:PLvMinAFooN0Fk6MzKvj3cqemoZTxV1Lo/x54tcLZpk=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.75.0/go.mod h1:5JHVSXrdc2dwBxFAhK0kMrDHgrUjKDSd9Qs2z6ZfWBc=
-github.com/aws/aws-sdk-go-v2/service/s3 v1.119.0 h1:o3qPU0MI3/JaytTmZfQlsWwNpywIOrsOea81QEydfRk=
-github.com/aws/aws-sdk-go-v2/service/s3 v1.119.0/go.mod h1:lHs8VyM62EivAPFD6GATgrfFGwx/NkNmn2ZTSdS4rrs=
+github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1 h1:R0Xnivzu7mXHaadWNKV356uX3dEjmIVrMMGDtSKifu0=
+github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1/go.mod h1:qoe00IK5vVqQ3IwUN/99OS93RSzSRsD2WfT5jU7Q47I=
 github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.0 h1:+07FK/3lYnUigCavEjv5xNTu2NtCkih8UvocSDFzrPc=
 github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.0/go.mod h1:5MJSZyAi0gxoodsoE/XDgNY+FbK2RwJPt9eRY1Jvu/Y=
 github.com/aws/aws-sdk-go-v2/service/signin v1.16.0 h1:q5GJt9g3e94kEtHhtqfABAfthOv1V+weSXTCUsj0+8U=

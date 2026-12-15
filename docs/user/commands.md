@@ -106,7 +106,7 @@ Flags:
 
 Exit codes: 0 when no finding has severity `FAIL`, or with `--drift` when no environment drifted; 1 when at least one finding is `FAIL` (`--json` still prints its one document); 3 when `--drift` detects drift (the report is still printed); 2 when the configuration is invalid, the file is missing, `--env` is not configured, or a `--drift` guard check fails before any `tofu` call; 4 on an AWS, IO, network or tofu execution error that prevents the run. A port error that only affects one static check becomes a `FAIL` finding carrying the error text in `observed`, not exit 4.
 
-`check` is strictly read-only: it issues no mutating AWS call, and every AWS port failure is reported as a finding instead of aborting the rest of the catalogue. The catalogue covers the AWS account and profile (`AWS-*`), the state bucket (`BK-*`), the lock mode and DynamoDB table (`LK-*`), the state object and its versions (`ST-*`), the KMS keys and aliases (`KM-*`), the GitHub OIDC provider and IAM roles (`ID-*`), the caller's bootstrap permissions (`IAM-001`), secret stores and payload keys (`SEC-*`), the OpenTofu repository (`REPO-*`) and the audit log path (`AUD-001`). [checks.md](checks.md) is generated from `tofuops check --list --markdown` and lists every ID, severity, condition and remediation; the secret checks never print a payload value. Findings are sorted by ID and then resource.
+`check` is strictly read-only: it issues no mutating AWS call, and every AWS port failure is reported as a finding instead of aborting the rest of the catalogue. The catalogue covers the AWS account and profile (`AWS-*`), the state bucket (`BK-*`), the lock mode and DynamoDB table (`LK-*`), the state object and its versions (`ST-*`), the KMS keys and aliases (`KM-*`), the GitHub OIDC provider and IAM roles (`ID-*`), the caller's bootstrap permissions (`IAM-001`), secret stores and payload keys (`SEC-*`), the OpenTofu repository (`REPO-*`) and the audit log path (`AUD-001`). The `SEC-*` checks (`SEC-001`, `SEC-002`, `SEC-004`, `SEC-005`) run only with `--secrets`; without it they are skipped. [checks.md](checks.md) is generated from `tofuops check --list --markdown` and lists every ID, severity, condition and remediation; the secret checks never print a payload value. Findings are sorted by ID and then resource.
 
 Text output groups findings by severity, one line per finding, followed by the summary line:
 
@@ -308,22 +308,24 @@ Flags:
 
 - `--env <name>` — environment to scaffold; required. With `--config` it must be one of the configured `envs`.
 - `--repo <path>` — path to the OpenTofu repository; defaults to the current directory.
-- `--config <path>` — path to `tofuops.yaml`. When given, the environment is validated against the configuration, `repo.tf_dir` and `repo.tfvars_dir` are honoured, and the `state_kms_key_arn` placeholder is added.
+- `--config <path>` — path to `tofuops.yaml`. When given, the environment is validated against the configuration, `repo.tf_dir` and `repo.tfvars_dir` are honoured, and the `state_kms_key_arn` placeholder is added when the repository declares a variable with that name.
 - `--force` — overwrite an existing tfvars file; the previous content is kept in `<file>.bak`.
 - `--stdout` — print the rendered content and write nothing.
 - `--json` — emit one JSON document instead of text.
 
 Exit codes: 0 on success; 2 when `--env` is missing, the environment is not configured, the tfvars file already exists without `--force`, or the repository cannot be parsed.
 
-The rendered file always contains the header comment, `stack = "<env>"`, the `state_kms_key_arn` placeholder when `--config` is given, and a commented `# <name> = <default>` line for every non-sensitive variable that has a default. The `state_kms_key_arn` value is for the repository's own OpenTofu HCL; `tofuops setup` never reads it and always uses the KMS alias ARN it manages. Sensitive variables are never written with a value: their names appear only in the JSON output under `skipped_sensitive`.
+The rendered file always contains the header comment, `stack = "<env>"`, the `state_kms_key_arn` placeholder when `--config` is given and the repository declares a variable named `state_kms_key_arn`, and a commented `# <name> = <default>` line for every non-sensitive variable that has a default. A repository without that variable gets no placeholder, so `tofu` never warns about an undeclared variable. The `state_kms_key_arn` value is for the repository's own OpenTofu HCL; `tofuops setup` never reads it and always uses the KMS alias ARN it manages. Sensitive variables are never written with a value: their names appear only in the JSON output under `skipped_sensitive`.
 
 ```bash
 tofuops env scaffold --env dev --repo . --config tofuops.yaml --json
 ```
 
 ```json
-{"schema_version":1,"env":"dev","path":"tf/envs/dev.tfvars","written":true,"skipped_sensitive":["sentry_dsn"],"variables":["stack","state_kms_key_arn","lambda_memory_size"]}
+{"schema_version":1,"env":"dev","path":"tf/envs/dev.tfvars","written":true,"skipped_sensitive":["sentry_dsn"],"variables":["stack","lambda_memory_size"]}
 ```
+
+When the repository declares `state_kms_key_arn`, the placeholder and its variable name appear between `stack` and the defaulted variables.
 
 Every run appends one audit record with `command: "env scaffold"`, because this is a local file operation rather than a cloud call.
 
@@ -456,17 +458,19 @@ Flags:
 
 Exit codes: 0 on success and on `--dry-run`; 2 when a flag is missing or contradictory, the environment is not configured, `secrets.kind` is `none`, the repository cannot be parsed, the payload is invalid, a key is unknown without `--allow-unknown`, or a merge cannot read the entry (`cannot read the current payload for <store>: <env>; re-run with --replace and the full payload to rotate without read permission`); 4 on an AWS/HTTP error, including a refused write.
 
-Text output: the header `store=<kind> entry=<entry> env=<env>`, then one `added <KEY>`, `updated <KEY>` or `unchanged <KEY>` line per action sorted by key; when no action is computed (a `--replace` write or the `github` store) one `written <KEY>` line per key written instead.
+Payload keys are the variable names exactly as declared in `variables.tf`; a key that only differs by case is accepted and canonicalized to the declared name before validation and merge.
+
+Text output: the header `store=<kind> entry=<entry> env=<env>`, then one `added <key>`, `updated <key>` or `unchanged <key>` line per action sorted by key; when no action is computed (a `--replace` write or the `github` store) one `written <key>` line per key written instead.
 
 ```
 store=ssm entry=/linia/tf/dev env=dev
-added SENTRY_DSN
+added sentry_dsn
 ```
 
 JSON output:
 
 ```json
-{"schema_version":1,"env":"dev","store":"ssm","entry":"/linia/tf/dev","dry_run":false,"actions":[{"key":"SENTRY_DSN","action":"added"}],"written":["SENTRY_DSN"],"verified":true}
+{"schema_version":1,"env":"dev","store":"ssm","entry":"/linia/tf/dev","dry_run":false,"actions":[{"key":"sentry_dsn","action":"added"}],"written":["sentry_dsn"],"verified":true}
 ```
 
 `written` is `[]` on `--dry-run`. `verified` is `true` when the payload was read back after the write and equals what was written; it is `false` for a `--replace` write and for `github`. No value ever appears in stdout, stderr or the audit record: the record carries `command: "secrets add"`, the environment, the store kind, the entry, the key names, the actions, the result and the exit code.
@@ -490,13 +494,13 @@ Exit codes: 0 on success, including an entry that does not exist yet (`keys=`); 
 Text output:
 
 ```
-store=sm entry=linia/tf/dev keys=GRAFANA_AUTH,GRAFANA_URL,SENTRY_DSN
+store=sm entry=linia/tf/dev keys=grafana_auth,grafana_url,sentry_dsn
 ```
 
 JSON output:
 
 ```json
-{"schema_version":1,"env":"dev","store":"sm","entry":"linia/tf/dev","keys":["GRAFANA_AUTH","GRAFANA_URL","SENTRY_DSN"]}
+{"schema_version":1,"env":"dev","store":"sm","entry":"linia/tf/dev","keys":["grafana_auth","grafana_url","sentry_dsn"]}
 ```
 
 `secrets list` issues no mutating call. The `github` store lists secret names only. Each run appends one audit record with `command: "secrets list"`, the environment, the store kind, the entry, the key names, the result and the exit code.

@@ -132,7 +132,7 @@ func Load(repoRoot, tfDir, tfvarsDir string) (*Repo, error) {
 			return nil, err
 		}
 	}
-	repo.LockHosts = readLockHosts(filepath.Join(repoRoot, ".terraform.lock.hcl"))
+	repo.LockHosts = readLockHosts(filepath.Join(repoRoot, tfDir, ".terraform.lock.hcl"))
 	repo.Gitignore = readGitignore(filepath.Join(repoRoot, ".gitignore"))
 	return repo, nil
 }

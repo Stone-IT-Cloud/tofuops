@@ -89,10 +89,7 @@ func (f *runFakeExec) Run(_ context.Context, dir string, env []string, name stri
 		}
 		return []byte(`{"terraform_version":"` + foundVersion + `"}`), nil, 0, nil
 	case "workspace":
-		if f.workspaceFail != "" {
-			return nil, []byte(f.workspaceFail), 1, nil
-		}
-		return nil, nil, 0, nil
+		return f.runWorkspace(env)
 	case "plan":
 		f.writePlanFile(args)
 		return []byte("Plan: 1 to add, 0 to change, 0 to destroy."), nil, 0, nil
@@ -114,6 +111,18 @@ func (f *runFakeExec) Run(_ context.Context, dir string, env []string, name stri
 	default:
 		return nil, nil, 0, nil
 	}
+}
+
+// runWorkspace mimics OpenTofu rejecting workspace select when TF_WORKSPACE
+// is present, then honors the configured workspace failure.
+func (f *runFakeExec) runWorkspace(env []string) ([]byte, []byte, int, error) {
+	if envContains(env, "TF_WORKSPACE") {
+		return nil, []byte("The selected workspace is overridden using the TF_WORKSPACE environment variable"), 1, nil
+	}
+	if f.workspaceFail != "" {
+		return nil, []byte(f.workspaceFail), 1, nil
+	}
+	return nil, nil, 0, nil
 }
 
 // writePlanFile writes the plan body the fake tofu plan "produces".
@@ -338,7 +347,24 @@ func assertRunPlanInvocation(t *testing.T, fixture *runFixture, planPath string)
 	if planCall.dir != filepath.Join(fixture.root, "tf") {
 		t.Errorf("plan dir = %q, want the tf directory", planCall.dir)
 	}
+	assertPlanChildEnv(t, versionCall.env)
+	assertWorkspaceChildEnv(t, workspaceCall.env)
 	assertPlanChildEnv(t, planCall.env)
+	assertPlanChildEnv(t, showCall.env)
+}
+
+// assertWorkspaceChildEnv checks that workspace select runs without
+// TF_WORKSPACE while keeping the other fixed TF_* variables.
+func assertWorkspaceChildEnv(t *testing.T, env []string) {
+	t.Helper()
+	if envContains(env, "TF_WORKSPACE") {
+		t.Errorf("workspace child env carries TF_WORKSPACE: %v", env)
+	}
+	for name, value := range map[string]string{"TF_IN_AUTOMATION": "1", "TF_INPUT": "0"} {
+		if got := envValue(env, name); got != value {
+			t.Errorf("workspace child env %s = %q, want %q", name, got, value)
+		}
+	}
 }
 
 // assertPlanChildEnv checks the fixed TF_* variables and that no inherited
@@ -383,6 +409,34 @@ func TestRunPlanChildEnvCarriesPayloadDerivedTFVars(t *testing.T) {
 	}
 	if got := envValue(planCall[0].env, "TF_VAR_STALE"); got != "" {
 		t.Errorf("TF_VAR_STALE = %q, want the inherited variable dropped", got)
+	}
+}
+
+func TestRunPlanCanonicalizesLegacyPayloadKeys(t *testing.T) {
+	fixture := newRunFixture(t)
+	writeRunRepository(t, fixture.root, runConfigDoc+"secrets:\n  kind: ssm\n  prefix: linia/tf\n")
+	mustWrite(t, filepath.Join(fixture.root, "tf", "variables.tf"),
+		"variable \"sentry_dsn\" {\n  type      = string\n  sensitive = true\n}\n")
+	ssm := &fakes.FakeSSM{}
+	ssm.SeedParameter(awsapi.Parameter{Name: ssmEntryDev, Value: `{"SENTRY_DSN":"value-one"}`, Type: awsapi.ParameterTypeSecureString})
+	withFakeSecretClients(t, fakeSecretClients{ssm: ssm})
+	t.Chdir(fixture.root)
+	t.Setenv("TOFUOPS_ENV", "dev")
+	t.Setenv("TOFU_TFVARS_FILE", filepath.Join("tf", "envs", "dev.tfvars"))
+
+	code, _, stderr := fixture.planIn(t)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	planCalls := fixture.exec.runCalls("plan")
+	if len(planCalls) != 1 {
+		t.Fatalf("plan calls = %v, want one", planCalls)
+	}
+	if got := envValue(planCalls[0].env, "TF_VAR_sentry_dsn"); got != "value-one" {
+		t.Errorf("TF_VAR_sentry_dsn = %q, want the canonicalized payload value", got)
+	}
+	if envContains(planCalls[0].env, "TF_VAR_SENTRY_DSN") {
+		t.Error("plan env still carries the uppercase TF_VAR_SENTRY_DSN")
 	}
 }
 
@@ -945,6 +999,16 @@ func TestRunApplyFlagNames(t *testing.T) {
 	if got := FlagNames("run apply"); !slices.Equal(got, want) {
 		t.Errorf("FlagNames(run apply) = %v, want %v", got, want)
 	}
+}
+
+func envContains(env []string, name string) bool {
+	for _, entry := range env {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && key == name {
+			return true
+		}
+	}
+	return false
 }
 
 func envValue(env []string, name string) string {

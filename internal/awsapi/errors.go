@@ -22,4 +22,7 @@ var (
 	// ErrConflict reports a resource that cannot change in its current state,
 	// such as a delete of a bucket that still holds objects.
 	ErrConflict = errors.New("aws: conflict")
+	// ErrPrincipalPropagation reports a policy AWS rejected because a principal
+	// it names is not visible yet (IAM eventual consistency).
+	ErrPrincipalPropagation = errors.New("aws: principal propagation pending")
 )

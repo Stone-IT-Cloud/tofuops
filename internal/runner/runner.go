@@ -95,7 +95,26 @@ type Runner struct {
 // run invokes the configured tofu binary with the runner's directory and
 // environment.
 func (r *Runner) run(ctx context.Context, args ...string) ([]byte, []byte, int, error) {
-	return r.Exec.Run(ctx, r.Dir, r.Env, r.TofuPath, args...)
+	return r.runWithEnv(ctx, r.Env, args...)
+}
+
+// runWithEnv invokes the configured tofu binary with an explicit child
+// environment.
+func (r *Runner) runWithEnv(ctx context.Context, env []string, args ...string) ([]byte, []byte, int, error) {
+	return r.Exec.Run(ctx, r.Dir, env, r.TofuPath, args...)
+}
+
+// envWithout returns env with every entry of name removed, preserving the rest.
+func envWithout(env []string, name string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == name {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // Version parses "tofu version -json" and refuses a binary older than
@@ -122,11 +141,12 @@ func (r *Runner) Version(ctx context.Context) (string, error) {
 	return document.TerraformVersion, nil
 }
 
-// WorkspaceSelect selects the workspace of env. A missing workspace is a usage
-// error (exit 2) surfacing what tofu printed; the runner never creates a
-// workspace.
+// WorkspaceSelect selects the workspace of env with TF_WORKSPACE removed from
+// the child environment, because OpenTofu rejects workspace select when
+// TF_WORKSPACE is set. A missing workspace is a usage error (exit 2) surfacing
+// what tofu printed; the runner never creates a workspace.
 func (r *Runner) WorkspaceSelect(ctx context.Context, env string) error {
-	_, stderr, code, err := r.run(ctx, "workspace", "select", env)
+	_, stderr, code, err := r.runWithEnv(ctx, envWithout(r.Env, envTFWorkspace), "workspace", "select", env)
 	if code == 0 && err == nil {
 		return nil
 	}

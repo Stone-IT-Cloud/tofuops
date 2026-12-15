@@ -2,19 +2,19 @@
 
 This guide shows you how to keep the `TF_VAR_*` inputs of an environment in one secret store, rotate them with or without read permission, and hand them to a command without leaking an inherited value.
 
-Every environment has one **payload**: a single JSON object whose keys are Terraform variable names and whose values are strings. `tofuops secrets add` writes that payload, `tofuops secrets list` prints its key names and `tofuops env exec` turns it into the `TF_VAR_<KEY>` environment of a child process. A payload value never reaches stdout, stderr, the audit log or an error message: only key names, store kinds, entries, environments and actions are ever reported.
+Every environment has one **payload**: a single JSON object whose keys are Terraform variable names exactly as declared in `variables.tf` and whose values are strings. A key that only differs by case from a declared sensitive variable is accepted and stored under the declared name. `tofuops secrets add` writes that payload, `tofuops secrets list` prints its key names and `tofuops env exec` turns each key into a `TF_VAR_<key>` environment variable of a child process. A payload value never reaches stdout, stderr, the audit log or an error message: only key names, store kinds, entries, environments and actions are ever reported.
 
 ## Payload shape
 
 ```json
 {
-  "SENTRY_DSN": "https://public@sentry.example/1",
-  "GRAFANA_AUTH": "glsa_example",
-  "GRAFANA_URL": "https://grafana.example"
+  "sentry_dsn": "https://public@sentry.example/1",
+  "grafana_auth": "glsa_example",
+  "grafana_url": "https://grafana.example"
 }
 ```
 
-- Every key must match `^[A-Za-z_][A-Za-z0-9_]*$` and must be a variable declared `sensitive = true` in the repository; a key that is not declared fails the command unless you pass `--allow-unknown`.
+- Every key must match `^[A-Za-z_][A-Za-z0-9_]*$` and must be a variable declared `sensitive = true` in the repository. The keys are the variable names exactly as declared in `variables.tf`; keys that only differ by case are accepted and stored under the declared name. A key that matches no declared name even case-insensitively fails the command unless you pass `--allow-unknown`, which keeps unknown keys as given.
 - Every value must be a JSON string. An empty string is allowed; a value containing a newline or carriage return is rejected with `value for <key> contains a newline, which is not supported by the TF_VAR export container`, because an environment variable cannot carry it.
 - A document that is not a JSON object of strings fails with `payload must be a JSON object of strings`.
 - An empty object `{}` is valid: it writes an empty payload.
@@ -49,16 +49,16 @@ tofuops secrets add --env dev --from-file payload.json --dry-run --config tofuop
 
 ```
 store=ssm entry=/linia/tf/dev env=dev
-added SENTRY_DSN
-unchanged GRAFANA_URL
+added sentry_dsn
+unchanged grafana_url
 ```
 
-When no action can be computed (a `--replace` write or the `github` store) the lines are `written <KEY>` instead, one per key written.
+When no action can be computed (a `--replace` write or the `github` store) the lines are `written <key>` instead, one per key written.
 
 - `--json` prints exactly one document:
 
 ```json
-{"schema_version":1,"env":"dev","store":"ssm","entry":"/linia/tf/dev","dry_run":false,"actions":[{"key":"SENTRY_DSN","action":"added"}],"written":["SENTRY_DSN"],"verified":true}
+{"schema_version":1,"env":"dev","store":"ssm","entry":"/linia/tf/dev","dry_run":false,"actions":[{"key":"sentry_dsn","action":"added"}],"written":["sentry_dsn"],"verified":true}
 ```
 
 `actions` is sorted by key and each `action` is `added`, `updated` or `unchanged`. `written` lists the key names stored, sorted, and is `[]` for `--dry-run`. `verified` is `true` when the payload was read back after the write and equals what was written; it is `false` for a `--replace` write (no read) and for `github`.
@@ -74,7 +74,7 @@ cannot read the current payload for ssm: dev; re-run with --replace and the full
 ```
 
   Nothing is written in that case. `--dry-run` performs the same read, so it fails the same way.
-- An unknown key without `--allow-unknown` exits 2 naming every unknown key and writes nothing.
+- An unknown key without `--allow-unknown` exits 2 naming every unknown key, stating that payload keys are the variable names as declared in `variables.tf`, and writes nothing.
 
 ## Listing key names
 
@@ -84,11 +84,11 @@ tofuops secrets list --env dev --config tofuops.yaml --json
 ```
 
 ```
-store=sm entry=linia/tf/dev keys=GRAFANA_AUTH,GRAFANA_URL,SENTRY_DSN
+store=sm entry=linia/tf/dev keys=grafana_auth,grafana_url,sentry_dsn
 ```
 
 ```json
-{"schema_version":1,"env":"dev","store":"sm","entry":"linia/tf/dev","keys":["GRAFANA_AUTH","GRAFANA_URL","SENTRY_DSN"]}
+{"schema_version":1,"env":"dev","store":"sm","entry":"linia/tf/dev","keys":["grafana_auth","grafana_url","sentry_dsn"]}
 ```
 
 `secrets list` issues no mutating call. An entry that does not exist yet has no keys and lists `keys=`. A missing read permission exits 4 with a message stating that read permission is missing.

@@ -105,6 +105,41 @@ func (p Payload) clone() Payload {
 	return out
 }
 
+// CanonicalizeKeys rewrites every payload key that matches a declared name
+// case-insensitively to the declared spelling. Keys matching no declared name
+// stay unchanged, and two keys mapping to the same declared name with different
+// values are a usage error.
+func CanonicalizeKeys(p Payload, declared []string) (Payload, error) {
+	exact := make(map[string]bool, len(declared))
+	byFold := make(map[string]string, len(declared))
+	for _, name := range declared {
+		exact[name] = true
+		folded := strings.ToLower(name)
+		if _, exists := byFold[folded]; !exists {
+			byFold[folded] = name
+		}
+	}
+	out := make(Payload, len(p))
+	origin := make(map[string]string, len(p))
+	for _, key := range p.Names() {
+		target := key
+		if !exact[key] {
+			if declaredName, ok := byFold[strings.ToLower(key)]; ok {
+				target = declaredName
+			}
+		}
+		if previous, seen := origin[target]; seen {
+			if out[target] != p[key] {
+				return nil, exitcode.Usagef("payload keys %s and %s both canonicalize to %s with different values", previous, key, target)
+			}
+			continue
+		}
+		origin[target] = key
+		out[target] = p[key]
+	}
+	return out, nil
+}
+
 // ValidateKeys reports every payload key that is not declared sensitive in the
 // repository. Unless allowUnknown is set, an unknown key is also an error
 // naming all of them; the unknown list is returned either way.
@@ -119,7 +154,7 @@ func ValidateKeys(p Payload, sensitive []string, allowUnknown bool) (unknown []s
 		}
 	}
 	if len(unknown) > 0 && !allowUnknown {
-		return unknown, exitcode.Usagef("unknown secret keys %s: declare them sensitive in variables.tf or pass --allow-unknown", strings.Join(unknown, ", "))
+		return unknown, exitcode.Usagef("unknown secret keys %s: payload keys are the variable names as declared in variables.tf; declare them sensitive or pass --allow-unknown", strings.Join(unknown, ", "))
 	}
 	return unknown, nil
 }

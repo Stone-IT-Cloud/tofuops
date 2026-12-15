@@ -2,6 +2,8 @@
 
 This table lists every check `tofuops check` runs, its severity, the condition that fails it and the remediation to apply, so you can go from a finding ID to the next command.
 
+The `SEC-*` checks (`SEC-001`, `SEC-002`, `SEC-004`, `SEC-005`) run only with `tofuops check --secrets`; without it they are skipped.
+
 | ID | Severity | Condition | Remediation |
 |----|----------|-----------|-------------|
 | AWS-001 | FAIL | `sts:GetCallerIdentity` account ≠ `cfg.account_id` | use credentials for the configured account and re-run `tofuops check` |
@@ -38,8 +40,8 @@ This table lists every check `tofuops check` runs, its severity, the condition t
 | SEC-005 | WARN | `github` environment lists secret names that are not declared sensitive (stale) | delete the stale GitHub environment secrets or declare the variables sensitive |
 | REPO-001 | FAIL | `tf/state.tf` backend differs from config: `bucket`, `workspace_key_prefix` vs `state.prefix`, `use_lockfile` vs `lock.mode`, `encrypt` true, or backend is `remote`/`cloud` | edit the backend block of the repository to match `tofuops.yaml` |
 | REPO-002 | FAIL | `required_version` not satisfiable by the running `tofu` version (e.g. `>= 1.15.8` against 1.13.x) | set `required_version` in `tf/providers.tf` to a range the running tofu satisfies |
-| REPO-003 | WARN | `.terraform.lock.hcl` lacks `registry.opentofu.org` provider hashes | run `tofu providers lock` for the supported platforms |
-| REPO-004 | WARN | repo `.gitignore` does not cover `*.tfstate`, `*.tfplan`, `*.auto.tfvars` | add `*.tfstate`, `*.tfplan` and `*.auto.tfvars` to `.gitignore` |
+| REPO-003 | WARN | `<tf_dir>/.terraform.lock.hcl` lacks `registry.opentofu.org` provider hashes | run `tofu providers lock` for the supported platforms |
+| REPO-004 | WARN | repo `.gitignore` does not cover `*.tfstate`, `*.tfplan`, `*.auto.tfvars` literally or scoped to `tf_dir` | add `*.tfstate`, `*.tfplan` and `*.auto.tfvars` to `.gitignore`, literally or prefixed with `<tf_dir>/` |
 | REPO-005 | FAIL | `envs/<env>.tfvars` missing, or `stack`/`env` attribute present and ≠ `<env>` | run `tofuops env scaffold --env <env>` or fix the `stack` value |
 | REPO-006 | FAIL | `tofu` binary missing or older than `repo.min_tofu_version` | install OpenTofu matching `repo.min_tofu_version` and re-run `tofuops check` |
 | REPO-007 | WARN | plan file older than 24h under `.tofuops/plans/` | delete the stale plan files or re-run `tofuops run plan` |

@@ -98,7 +98,7 @@ Every later command uses these names; none of them is recomputed anywhere else.
 
 ## Secret payloads
 
-A secret payload is one JSON object per environment, stored at the secret entry above; the object maps variable names to values and `tofuops env exec` turns them into `TF_VAR_*` variables for the child process. Only the key names ever appear in output, in the audit log or in an error message — never a value.
+A secret payload is one JSON object per environment, stored at the secret entry above; the object maps variable names to values and `tofuops env exec` turns them into `TF_VAR_*` variables for the child process. The keys are the variable names exactly as declared in `variables.tf`; a key that only differs by case is accepted and stored under the declared name. Only the key names ever appear in output, in the audit log or in an error message — never a value.
 
 ## Environment variables
 
@@ -113,4 +113,4 @@ A secret payload is one JSON object per environment, stored at the secret entry 
 
 Every mutating command appends one JSON object per line to the audit log with these fields: `ts` (RFC3339, UTC), `tool` (`tofuops/<version>`), `command`, `project`, `account`, `region`, `caller_arn`, `env`, `plan_sha256`, `state_version_before`, `state_version_after`, `bucket`, `store`, `entry`, `keys`, `actions`, `result` (`ok` or `error`), `exit_code`, `duration_ms`. Only `ts`, `tool`, `command`, `result` and `exit_code` are always present; the rest is omitted when empty, and no field can carry a secret value.
 
-The secret commands (`secrets add`, `secrets list`, `env exec`) fill `store` (the store kind: `ssm`, `sm` or `github`), `entry` (the store-specific entry name), `keys` (the key names written or listed, sorted) and `actions` (one `<action> <KEY>` per action, such as `added SENTRY_DSN`). A key name is the only thing a secret operation records: the value never leaves the process except into a child environment.
+The secret commands (`secrets add`, `secrets list`, `env exec`) fill `store` (the store kind: `ssm`, `sm` or `github`), `entry` (the store-specific entry name), `keys` (the key names written or listed, sorted) and `actions` (one `<action> <key>` per action, such as `added sentry_dsn`). A key name is the only thing a secret operation records: the value never leaves the process except into a child environment.

@@ -46,6 +46,18 @@ func TestSEC001SecretSourceUnreachable(t *testing.T) {
 	}
 }
 
+func TestSEC002ComparesStoredKeysCaseInsensitively(t *testing.T) {
+	fixture := ssmFixture(t, `{"sentry_dsn":"`+checkSentinel+`"}`)
+
+	assertCheckPass(t, "SEC-002", &fixture.env)
+}
+
+func TestSEC005ComparesGitHubNamesCaseInsensitively(t *testing.T) {
+	fixture := newGitHubCheckFixture(t, []string{"sentry_dsn"})
+
+	assertCheckPass(t, "SEC-005", &fixture.env)
+}
+
 func TestSEC002SensitiveVariableMissing(t *testing.T) {
 	fixture := ssmFixture(t, `{}`)
 

@@ -162,7 +162,7 @@ func writeBaseRepo(t *testing.T) string {
 	mustWrite(t, filepath.Join(root, "tf", "variables.tf"), baseVariablesTF)
 	mustWrite(t, filepath.Join(root, "tf", "envs", "dev.tfvars"), "stack = \"dev\"\n")
 	mustWrite(t, filepath.Join(root, ".gitignore"), "*.tfstate\n*.tfplan\n*.auto.tfvars\n")
-	mustWrite(t, filepath.Join(root, ".terraform.lock.hcl"),
+	mustWrite(t, filepath.Join(root, "tf", ".terraform.lock.hcl"),
 		"provider \"registry.opentofu.org/hashicorp/aws\" {\n  version = \"5.100.0\"\n}\n")
 	rendered, err := precommit.Render(precommit.RenderOptions{})
 	if err != nil {

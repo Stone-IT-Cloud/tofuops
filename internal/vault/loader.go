@@ -13,14 +13,19 @@ const tfVarPrefix = "TF_VAR_"
 // process. It is the only place TF_VAR_* variables are built, so run and env
 // exec cannot drift apart.
 type Loader struct {
-	Store Store
-	Env   string
+	Store     Store
+	Env       string
+	Sensitive []string
 }
 
 // Values returns the payload of the environment for the caller that owns the
 // value, such as the guard that checks presence.
 func (l Loader) Values(ctx context.Context) (Payload, error) {
-	return l.Store.Read(ctx, l.Env)
+	payload, err := l.Store.Read(ctx, l.Env)
+	if err != nil {
+		return nil, err
+	}
+	return CanonicalizeKeys(payload, l.Sensitive)
 }
 
 // ChildEnv returns base with every inherited TF_VAR_* removed and one

@@ -152,7 +152,11 @@ func runScopedCheck(ctx context.Context, check Check, env Env, opts Options, sto
 			current := env
 			current.Env = name
 			current.store, current.storeErr = store, storeErr
-			current.Loader = loaderFor(store, name)
+			var sensitive []string
+			if env.Repo != nil {
+				sensitive = env.Repo.SensitiveVariables()
+			}
+			current.Loader = loaderFor(store, name, sensitive)
 			appendFinding(findings, check.Run(ctx, &current))
 		}
 	case ScopeRepo:
@@ -166,11 +170,11 @@ func runScopedCheck(ctx context.Context, check Check, env Env, opts Options, sto
 }
 
 // loaderFor returns the per-env loader when a store is available.
-func loaderFor(store vault.Store, name string) *vault.Loader {
+func loaderFor(store vault.Store, name string, sensitive []string) *vault.Loader {
 	if store == nil {
 		return nil
 	}
-	return &vault.Loader{Store: store, Env: name}
+	return &vault.Loader{Store: store, Env: name, Sensitive: sensitive}
 }
 
 func appendFinding(findings *[]Finding, finding *Finding) {

@@ -29,6 +29,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- `tofuops run plan` and `tofuops run apply` run `tofu workspace select <env>` without `TF_WORKSPACE`, so OpenTofu no longer rejects the workspace step with the override error; `plan`, `show`, `apply` and `version` keep `TF_WORKSPACE=<env>`.
+- `tofuops setup` retries `kms:PutKeyPolicy` with a bounded exponential backoff only when AWS answers `MalformedPolicyDocumentException` naming invalid principals, covering IAM eventual consistency right after role creation; every other KMS error is attempted once.
+- `tofuops env scaffold --config` writes the `state_kms_key_arn` placeholder only when the repository declares a variable with that name, so `tofu` no longer warns about an undeclared variable.
+- `REPO-003` reads `.terraform.lock.hcl` from `<tf_dir>` instead of the repository root, so a lock file under `tf/` with `registry.opentofu.org` hashes satisfies the check.
+- `REPO-004` accepts `*.tfstate`, `*.tfplan` and `*.auto.tfvars` in `.gitignore` literally or scoped to the configured `tf_dir`, such as `tf/*.auto.tfvars`.
+- Secret payload keys are canonicalized to the declared sensitive variable names case-insensitively in `secrets add` and when the loader exports `TF_VAR_*`; colliding keys with different values fail with exit 2, unknown keys state the declared-name rule, and the secret documentation uses lowercase examples.
 - `tofuops setup` reuses an existing GitHub Actions OIDC provider by comparing the normalized URL (scheme, case and trailing slash ignored), so a provider created outside tofuops no longer fails with `EntityAlreadyExists`; `check` uses the same normalized comparison.
 - `tofuops setup` no longer reads `state_kms_key_arn` from the env tfvars and refuses an invalid KMS key identifier with exit 2 naming the value. For `state.sse: aws:kms`, it creates the per-environment key and alias before setting the bucket default encryption to the environment alias ARN, converging a fresh account in one run, and writes the setup lock object with explicit `AES256` server-side encryption so a bucket whose default encryption points at a nonexistent key can still be locked and repaired.
 - Release tag publication retries a rejected push and never reuses a tag that points at another commit.

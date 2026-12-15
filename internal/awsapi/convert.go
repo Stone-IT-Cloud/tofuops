@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -97,6 +98,9 @@ func translateError(err error) error {
 	code, message := errorDetail(err)
 	if sentinel, known := sentinelCodes[code]; known {
 		return fmt.Errorf("%w: %s", sentinel, joinDetail(code, message))
+	}
+	if code == "MalformedPolicyDocumentException" && strings.Contains(strings.ToLower(message), "invalid principal") {
+		return fmt.Errorf("%w: %s", ErrPrincipalPropagation, joinDetail(code, message))
 	}
 	if sentinel, known := sentinelStatuses[statusCode(err)]; known {
 		return fmt.Errorf("%w: %s", sentinel, joinDetail(code, message))

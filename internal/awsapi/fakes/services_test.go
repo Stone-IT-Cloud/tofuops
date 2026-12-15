@@ -156,6 +156,36 @@ func kmsRecorderSteps(fake *fakes.FakeKMS, keyID string) []recorderStep {
 	}
 }
 
+func TestFakeKMSInjectsTransientErrorForFirstCalls(t *testing.T) {
+	fake := &fakes.FakeKMS{}
+	ctx := context.Background()
+	key, err := fake.CreateKey(ctx, "state", awsapi.KeySpecSymmetricDefault, nil)
+	if err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	fake.SetTransientError("PutKeyPolicy", awsapi.ErrPrincipalPropagation, 2)
+	for attempt := 1; attempt <= 2; attempt++ {
+		if policyErr := fake.PutKeyPolicy(ctx, key.KeyID, "default", "{}"); !errors.Is(policyErr, awsapi.ErrPrincipalPropagation) {
+			t.Fatalf("PutKeyPolicy attempt %d = %v, want ErrPrincipalPropagation", attempt, policyErr)
+		}
+	}
+	if policyErr := fake.PutKeyPolicy(ctx, key.KeyID, "default", `{"Version":"2012-10-17"}`); policyErr != nil {
+		t.Fatalf("PutKeyPolicy after the transient failures: %v", policyErr)
+	}
+	if got := fake.KeyPolicy(key.KeyID, "default"); got != `{"Version":"2012-10-17"}` {
+		t.Errorf("KeyPolicy = %q, want the stored policy", got)
+	}
+	calls := 0
+	for _, call := range fake.Calls {
+		if strings.HasPrefix(call, "PutKeyPolicy ") {
+			calls++
+		}
+	}
+	if calls != 3 {
+		t.Errorf("PutKeyPolicy calls = %d, want 3 including the transient failures", calls)
+	}
+}
+
 func TestFakeIAMMissingResourcesAreNotFound(t *testing.T) {
 	fake := &fakes.FakeIAM{}
 	ctx := context.Background()

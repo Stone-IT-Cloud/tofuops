@@ -40,13 +40,7 @@ func withFakeSecretClients(t *testing.T, clients fakeSecretClients) {
 	t.Cleanup(func() { newAWSClients = previous })
 }
 
-// secretsRepo writes an OpenTofu repository with three sensitive variables and a
-// tofuops.yaml carrying the given secrets block.
-func secretsRepo(t *testing.T, secretsBlock string) (root, configPath, auditPath string) {
-	t.Helper()
-	root = t.TempDir()
-	mustWrite(t, filepath.Join(root, "tf", "main.tf"), "terraform {\n  required_version = \">= 1.13.0\"\n}\n")
-	mustWrite(t, filepath.Join(root, "tf", "variables.tf"), `variable "LAMBDA_MEMORY_SIZE" {
+const secretsVariablesUpper = `variable "LAMBDA_MEMORY_SIZE" {
   type    = number
   default = 512
 }
@@ -65,7 +59,48 @@ variable "GRAFANA_URL" {
   type      = string
   sensitive = true
 }
-`)
+`
+
+const secretsVariablesLower = `variable "lambda_memory_size" {
+  type    = number
+  default = 512
+}
+
+variable "sentry_dsn" {
+  type      = string
+  sensitive = true
+}
+
+variable "grafana_auth" {
+  type      = string
+  sensitive = true
+}
+
+variable "grafana_url" {
+  type      = string
+  sensitive = true
+}
+`
+
+// secretsRepo writes an OpenTofu repository with three uppercase sensitive
+// variables and a tofuops.yaml carrying the given secrets block.
+func secretsRepo(t *testing.T, secretsBlock string) (root, configPath, auditPath string) {
+	t.Helper()
+	return secretsRepoWithVariables(t, secretsVariablesUpper, secretsBlock)
+}
+
+// lowercaseSecretsRepo writes the same repository with lowercase variable names.
+func lowercaseSecretsRepo(t *testing.T, secretsBlock string) (root, configPath, auditPath string) {
+	t.Helper()
+	return secretsRepoWithVariables(t, secretsVariablesLower, secretsBlock)
+}
+
+// secretsRepoWithVariables writes a repository with the given variables.tf.
+func secretsRepoWithVariables(t *testing.T, variables, secretsBlock string) (root, configPath, auditPath string) {
+	t.Helper()
+	root = t.TempDir()
+	mustWrite(t, filepath.Join(root, "tf", "main.tf"), "terraform {\n  required_version = \">= 1.13.0\"\n}\n")
+	mustWrite(t, filepath.Join(root, "tf", "variables.tf"), variables)
 	document := `schema_version: 1
 project: tofuops
 account_id: "123456789012"
@@ -218,6 +253,76 @@ func TestSecretsAddMergeWritesOneSecureStringAndAuditsIt(t *testing.T) {
 	assertNoSentinel(t, "audit log", readFileText(t, auditPath))
 }
 
+// storedSSMPayload reads back the stored SSM payload of dev.
+func storedSSMPayload(t *testing.T, fake *fakes.FakeSSM) vault.Payload {
+	t.Helper()
+	stored, err := fake.GetParameter(context.Background(), ssmEntryDev)
+	if err != nil {
+		t.Fatalf("GetParameter: %v", err)
+	}
+	payload, err := vault.ParseJSON([]byte(stored.Value))
+	if err != nil {
+		t.Fatalf("ParseJSON(stored): %v", err)
+	}
+	return payload
+}
+
+func TestSecretsAddCanonicalizesPayloadKeysToDeclaredNames(t *testing.T) {
+	root, configPath, auditPath := lowercaseSecretsRepo(t, secretsSSMBlock)
+	fake := &fakes.FakeSSM{}
+	withFakeSecretClients(t, fakeSecretClients{ssm: fake})
+	payloadPath := writePayloadFile(t, `{"SENTRY_DSN":"`+cliSentinel+`","GRAFANA_URL":"https://grafana.test"}`)
+
+	code, stdout, stderr := runCLI(t, "secrets", "add", "--env", "dev", "--config", configPath,
+		"--repo", root, "--from-file", payloadPath)
+
+	if code != exitcode.OK {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	if want := "store=ssm entry=/linia/tf/dev env=dev\nadded grafana_url\nadded sentry_dsn\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	stored := storedSSMPayload(t, fake)
+	if stored["sentry_dsn"] != cliSentinel || stored["grafana_url"] != "https://grafana.test" {
+		t.Errorf("stored payload = %v, want the declared lowercase keys", stored.Names())
+	}
+	if _, ok := stored["SENTRY_DSN"]; ok {
+		t.Error("stored payload kept the uppercase SENTRY_DSN key")
+	}
+	assertSecretsAddAudit(t, auditPath, "ssm", ssmEntryDev,
+		[]string{"grafana_url", "sentry_dsn"}, []string{"added grafana_url", "added sentry_dsn"})
+	assertNoSentinel(t, "stdout", stdout)
+	assertNoSentinel(t, "stderr", stderr)
+	assertNoSentinel(t, "audit log", readFileText(t, auditPath))
+}
+
+func TestSecretsAddRejectsCollidingPayloadKeys(t *testing.T) {
+	root, configPath, _ := lowercaseSecretsRepo(t, secretsSSMBlock)
+	fake := &fakes.FakeSSM{}
+	withFakeSecretClients(t, fakeSecretClients{ssm: fake})
+	payloadPath := writePayloadFile(t, `{"SENTRY_DSN":"value-one","sentry_dsn":"value-two"}`)
+
+	code, _, stderr := runCLI(t, "secrets", "add", "--env", "dev", "--config", configPath,
+		"--repo", root, "--from-file", payloadPath)
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit = %d, want %d (stderr: %s)", code, exitcode.Usage, stderr)
+	}
+	for _, want := range []string{"SENTRY_DSN", "sentry_dsn"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to name %s", stderr, want)
+		}
+	}
+	for _, forbidden := range []string{"value-one", "value-two"} {
+		if strings.Contains(stderr, forbidden) {
+			t.Errorf("stderr = %q, leaked a payload value", stderr)
+		}
+	}
+	if calls := fake.MutatingCalls(); len(calls) != 0 {
+		t.Errorf("a colliding payload wrote %v, want nothing", calls)
+	}
+}
+
 func TestSecretsAddJSONDocument(t *testing.T) {
 	root, configPath, _ := secretsRepo(t, secretsSSMBlock)
 	fake := &fakes.FakeSSM{}
@@ -310,6 +415,9 @@ func TestSecretsAddRejectsUnknownKeysUnlessAllowed(t *testing.T) {
 	if !strings.Contains(stderr, "NOT_A_VARIABLE") {
 		t.Errorf("stderr = %q, want it to name NOT_A_VARIABLE", stderr)
 	}
+	if !strings.Contains(stderr, "payload keys are the variable names as declared in variables.tf") {
+		t.Errorf("stderr = %q, want the declared-name payload rule", stderr)
+	}
 	if calls := fake.MutatingCalls(); len(calls) != 0 {
 		t.Errorf("an unknown key wrote %v, want nothing", calls)
 	}
@@ -318,6 +426,10 @@ func TestSecretsAddRejectsUnknownKeysUnlessAllowed(t *testing.T) {
 		"--repo", root, "--from-file", payloadPath, "--allow-unknown")
 	if code != exitcode.OK {
 		t.Errorf("exit with --allow-unknown = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	stored := storedSSMPayload(t, fake)
+	if stored["NOT_A_VARIABLE"] != cliSentinel {
+		t.Errorf("stored payload = %v, want --allow-unknown to keep NOT_A_VARIABLE as given", stored.Names())
 	}
 }
 

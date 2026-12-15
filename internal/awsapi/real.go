@@ -31,6 +31,10 @@ import (
 // deleteBatchSize is the number of keys S3 accepts in one DeleteObjects call.
 const deleteBatchSize = 1000
 
+// useast1Region is the US East (N. Virginia) region, the S3 default location
+// and the only region CloudFront certificates can live in.
+const useast1Region = "us-east-1"
+
 // Clients holds one adapter per AWS port. It is built by New and read through
 // the accessors, so a command depends only on the ports it uses.
 type Clients struct {
@@ -41,6 +45,7 @@ type Clients struct {
 	dynamo         DynamoAPI
 	ssm            SSMAPI
 	secretsManager SecretsManagerAPI
+	discovery      DiscoveryAPI
 }
 
 // New builds every AWS client for region over the default credential chain: the
@@ -64,6 +69,7 @@ func New(ctx context.Context, region string) (*Clients, error) {
 		dynamo:         &RealDynamo{client: dynamodb.NewFromConfig(cfg)},
 		ssm:            &RealSSM{client: ssm.NewFromConfig(cfg)},
 		secretsManager: &RealSecretsManager{client: secretsmanager.NewFromConfig(cfg)},
+		discovery:      newRealDiscovery(cfg),
 	}, nil
 }
 
@@ -88,6 +94,9 @@ func (c *Clients) SSM() SSMAPI { return c.ssm }
 // SecretsManager returns the Secrets Manager port.
 func (c *Clients) SecretsManager() SecretsManagerAPI { return c.secretsManager }
 
+// Discovery returns the read-only inventory port of the import audit.
+func (c *Clients) Discovery() DiscoveryAPI { return c.discovery }
+
 // Compile-time proof that every real adapter satisfies its port.
 var (
 	_ STSAPI            = (*RealSTS)(nil)
@@ -97,6 +106,7 @@ var (
 	_ DynamoAPI         = (*RealDynamo)(nil)
 	_ SSMAPI            = (*RealSSM)(nil)
 	_ SecretsManagerAPI = (*RealSecretsManager)(nil)
+	_ DiscoveryAPI      = (*RealDiscovery)(nil)
 )
 
 // opError wraps a failed SDK call in the shared vocabulary: the exit code marks
@@ -164,7 +174,7 @@ func (b *RealBucket) CreateBucket(ctx context.Context, bucket, region string) er
 // bucketLocationConstraint returns the LocationConstraint of a region; us-east-1
 // is the S3 default and must not be sent.
 func bucketLocationConstraint(region string) s3types.BucketLocationConstraint {
-	if region == "" || region == "us-east-1" {
+	if region == "" || region == useast1Region {
 		return ""
 	}
 	return s3types.BucketLocationConstraint(region)
@@ -305,7 +315,7 @@ func (b *RealBucket) GetBucketLocation(ctx context.Context, bucket string) (stri
 	switch out.LocationConstraint {
 	case "":
 		// S3 answers null for the us-east-1 default region.
-		return "us-east-1", nil
+		return useast1Region, nil
 	case s3types.BucketLocationConstraintEu:
 		// S3 still answers the historical EU value for eu-west-1.
 		return "eu-west-1", nil

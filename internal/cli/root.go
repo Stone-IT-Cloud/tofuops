@@ -49,6 +49,7 @@ func commandRegistry() registry {
 	return registry{
 		"version":  versionCommand(),
 		"check":    checkCommand(),
+		"import":   importCommand(),
 		"setup":    setupCommand(),
 		"env":      envCommand(),
 		"secrets":  secretsCommand(),

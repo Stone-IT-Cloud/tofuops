@@ -24,7 +24,8 @@ const nullVersionID = "null"
 type FakeBucket struct {
 	Recorder
 	ErrorInjector
-	buckets map[string]*fakeBucket
+	buckets  map[string]*fakeBucket
+	features map[string]map[BucketFeature]bool
 }
 
 // fakeBucket is the stored state of one bucket.

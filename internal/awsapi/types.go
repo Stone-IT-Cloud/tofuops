@@ -205,3 +205,74 @@ type SecretValue struct {
 	VersionID string
 	Value     string
 }
+
+// Alias is one KMS alias and the key it points at.
+type Alias struct {
+	Name        string
+	TargetKeyID string
+}
+
+// ManagedPolicy is an IAM managed policy.
+type ManagedPolicy struct {
+	ARN  string
+	Name string
+}
+
+// HostedZone is one Route 53 hosted zone, with the zone ID without the
+// /hostedzone/ prefix.
+type HostedZone struct {
+	ID   string
+	Name string
+}
+
+// RecordSet is one Route 53 resource record set of a zone.
+type RecordSet struct {
+	ZoneID        string
+	Name          string
+	Type          string
+	SetIdentifier string
+}
+
+// Certificate is one ACM certificate.
+type Certificate struct {
+	ARN        string
+	DomainName string
+}
+
+// Distribution is one CloudFront distribution.
+type Distribution struct {
+	ID      string
+	Comment string
+}
+
+// NamedID is one discovered AWS object carrying an id and a name.
+type NamedID struct {
+	ID   string
+	Name string
+}
+
+// Stage is one stage of an API Gateway v2 API.
+type Stage struct {
+	APIID string
+	Name  string
+}
+
+// Route is one route of an API Gateway v2 API, with its route key.
+type Route struct {
+	APIID string
+	ID    string
+	Key   string
+}
+
+// Function is one Lambda function.
+type Function struct {
+	Name string
+}
+
+// WebACL is one WAFv2 web ACL of a scope.
+type WebACL struct {
+	ID    string
+	Name  string
+	ARN   string
+	Scope string
+}

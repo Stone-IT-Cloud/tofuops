@@ -16,10 +16,11 @@ type FakeIAM struct {
 	Recorder
 	ErrorInjector
 	// Account names the account the fake ARNs use.
-	Account   string
-	providers map[string]awsapi.OpenIDProvider
-	roles     map[string]*fakeRole
-	policies  map[string]string
+	Account          string
+	providers        map[string]awsapi.OpenIDProvider
+	roles            map[string]*fakeRole
+	policies         map[string]string
+	instanceProfiles []string
 }
 
 // fakeRole is the stored state of one role.

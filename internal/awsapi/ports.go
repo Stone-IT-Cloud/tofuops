@@ -67,6 +67,21 @@ type BucketAPI interface {
 	DeleteObjects(ctx context.Context, bucket string, versions []ObjectVersion) error
 	// DeleteBucket removes an empty bucket.
 	DeleteBucket(ctx context.Context, bucket string) error
+	// ListBuckets returns the sorted names of every bucket of the account.
+	ListBuckets(ctx context.Context) ([]string, error)
+	// GetBucketLogging reports whether logging is configured, answering false
+	// when the bucket has no logging configuration.
+	GetBucketLogging(ctx context.Context, bucket string) (bool, error)
+	// GetBucketACL reports whether the bucket ACL is readable.
+	GetBucketACL(ctx context.Context, bucket string) (bool, error)
+	// GetBucketWebsite reports whether a website configuration exists.
+	GetBucketWebsite(ctx context.Context, bucket string) (bool, error)
+	// GetBucketCORS reports whether a CORS configuration exists.
+	GetBucketCORS(ctx context.Context, bucket string) (bool, error)
+	// GetBucketObjectLock reports whether an object lock configuration exists.
+	GetBucketObjectLock(ctx context.Context, bucket string) (bool, error)
+	// GetBucketReplication reports whether a replication configuration exists.
+	GetBucketReplication(ctx context.Context, bucket string) (bool, error)
 }
 
 // KMSAPI is the port over AWS Key Management Service.
@@ -93,6 +108,8 @@ type KMSAPI interface {
 	PutKeyPolicy(ctx context.Context, keyID, policyName, policy string) error
 	// TagResource adds tags to a key.
 	TagResource(ctx context.Context, keyID string, tags map[string]string) error
+	// ListAliases returns every alias of the account and region.
+	ListAliases(ctx context.Context) ([]Alias, error)
 }
 
 // IAMAPI is the port over AWS Identity and Access Management.
@@ -125,6 +142,12 @@ type IAMAPI interface {
 	// GetPolicyVersion returns the document of the default version of a managed
 	// policy, or ErrNotFound.
 	GetPolicyVersion(ctx context.Context, policyARN string) (string, error)
+	// ListRoles returns every role of the account with its ARN and tags.
+	ListRoles(ctx context.Context) ([]Role, error)
+	// ListPolicies returns every customer managed policy of the account.
+	ListPolicies(ctx context.Context) ([]ManagedPolicy, error)
+	// ListInstanceProfiles returns the sorted names of every instance profile.
+	ListInstanceProfiles(ctx context.Context) ([]string, error)
 }
 
 // DynamoAPI is the port over the DynamoDB lock table.
@@ -140,6 +163,9 @@ type DynamoAPI interface {
 	EnablePITR(ctx context.Context, tableName string) error
 	// PutDeletionProtection toggles deletion protection of a table.
 	PutDeletionProtection(ctx context.Context, tableName string, enabled bool) error
+	// ListTables returns the sorted names of every table of the account and
+	// region.
+	ListTables(ctx context.Context) ([]string, error)
 }
 
 // SSMAPI is the port over AWS Systems Manager Parameter Store.
@@ -149,6 +175,9 @@ type SSMAPI interface {
 	// PutParameter writes the parameter, replacing an existing one only when
 	// overwrite is true.
 	PutParameter(ctx context.Context, parameter Parameter, overwrite bool) (Parameter, error)
+	// DescribeParameters returns the sorted names of every parameter. It never
+	// reads a value.
+	DescribeParameters(ctx context.Context) ([]string, error)
 }
 
 // SecretsManagerAPI is the port over AWS Secrets Manager.
@@ -161,4 +190,6 @@ type SecretsManagerAPI interface {
 	CreateSecret(ctx context.Context, secret Secret, value string) (Secret, error)
 	// PutSecretValue stores a new version of an existing secret.
 	PutSecretValue(ctx context.Context, secretID, value string) (SecretValue, error)
+	// ListSecrets returns the metadata of every secret, never a value.
+	ListSecrets(ctx context.Context) ([]Secret, error)
 }

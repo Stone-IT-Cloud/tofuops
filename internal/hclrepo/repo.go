@@ -77,8 +77,12 @@ type ResourceDecl struct {
 	HasForEach  bool
 	ForEachKeys []string
 	Literal     map[string]string
-	SourceFile  string
-	Line        int
+	// Template holds the text of every quoted string attribute that contains an
+	// interpolation, with the surrounding quotes removed. The caller substitutes
+	// each.key or count.index into it when it expands the declaration.
+	Template   map[string]string
+	SourceFile string
+	Line       int
 }
 
 // VariableDecl is one variable block.
@@ -151,7 +155,7 @@ func parseFile(repo *Repo, path, name string) error {
 		case terraformBlock:
 			parseTerraformBlock(repo, block, name)
 		case resourceBlock:
-			parseResourceBlock(repo, block, name)
+			parseResourceBlock(repo, block, src, name)
 		case variableBlock:
 			parseVariableBlock(repo, block)
 		}
@@ -212,7 +216,7 @@ func parseEncryptionBlock(repo *Repo, block *hclsyntax.Block) {
 	}
 }
 
-func parseResourceBlock(repo *Repo, block *hclsyntax.Block, name string) {
+func parseResourceBlock(repo *Repo, block *hclsyntax.Block, src []byte, name string) {
 	if len(block.Labels) < 2 {
 		return
 	}
@@ -221,6 +225,7 @@ func parseResourceBlock(repo *Repo, block *hclsyntax.Block, name string) {
 		Name:       block.Labels[1],
 		Address:    block.Labels[0] + "." + block.Labels[1],
 		Literal:    literalAttributes(block.Body),
+		Template:   templateAttributes(block.Body, src),
 		SourceFile: name,
 		Line:       block.TypeRange.Start.Line,
 	}
@@ -282,6 +287,33 @@ func literalString(value cty.Value, diags hcl.Diagnostics) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// templateAttributes returns the text of every quoted attribute that carries an
+// interpolation, with the surrounding quotes removed. The outer quotes are kept
+// in the source so a heredoc or a bare expression is never mistaken for a
+// template string.
+func templateAttributes(body *hclsyntax.Body, src []byte) map[string]string {
+	var out map[string]string
+	for name, attr := range body.Attributes {
+		r := attr.Expr.Range()
+		if r.Start.Byte < 0 || r.End.Byte > len(src) || r.Start.Byte >= r.End.Byte {
+			continue
+		}
+		raw := strings.TrimSpace(string(src[r.Start.Byte:r.End.Byte]))
+		if len(raw) < 2 || !strings.HasPrefix(raw, `"`) || !strings.HasSuffix(raw, `"`) {
+			continue
+		}
+		inner := raw[1 : len(raw)-1]
+		if !strings.Contains(inner, "${") {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[name] = inner
+	}
+	return out
 }
 
 // literalJSON renders a literal value as JSON, which is how a variable default

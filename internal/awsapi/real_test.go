@@ -75,6 +75,7 @@ func TestNewWiresEveryPort(t *testing.T) {
 		"Dynamo":         clients.Dynamo(),
 		"SSM":            clients.SSM(),
 		"SecretsManager": clients.SecretsManager(),
+		"Discovery":      clients.Discovery(),
 	}
 	for name, port := range ports {
 		if port == nil {

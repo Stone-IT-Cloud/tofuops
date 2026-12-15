@@ -91,7 +91,9 @@ func ParseSummary(document []byte) (Summary, error) {
 
 // planTextChange matches one resource change header of the human plan output,
 // for example "# aws_s3_bucket.site will be created".
-var planTextChange = regexp.MustCompile(`^# (\S+) (will be created|will be updated in-place|will be destroyed|must be replaced|will be replaced(?:, as requested)?|is tainted, so must be replaced)$`)
+// The address uses a lazy match because a for_each string key may contain
+// spaces, for example `# aws_route53_record.records["mail server"] will be created`.
+var planTextChange = regexp.MustCompile(`^# (.+?) (will be created|will be updated in-place|will be destroyed|must be replaced|will be replaced(?:, as requested)?|is tainted, so must be replaced)$`)
 
 // ParsePlanText parses the human "tofu plan" output of a drift check into a
 // Summary, recording the address and normalized action of every changed

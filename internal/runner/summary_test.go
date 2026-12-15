@@ -163,3 +163,20 @@ func TestParseSummaryRecordsNormalizedResourceActions(t *testing.T) {
 		}
 	}
 }
+
+// TestParsePlanTextKeepsAddressesWithSpaces pins the finding that a for_each
+// string key containing a space must still be counted and reported.
+func TestParsePlanTextKeepsAddressesWithSpaces(t *testing.T) {
+	input := "# aws_route53_record.records[\"mail server\"] will be created\n"
+	summary := ParsePlanText([]byte(input))
+
+	if summary.Add != 1 {
+		t.Errorf("Add = %d, want 1", summary.Add)
+	}
+	if len(summary.Resources) != 1 {
+		t.Fatalf("Resources = %v, want the one changed address", summary.Resources)
+	}
+	if got := summary.Resources[0].Address; got != `aws_route53_record.records["mail server"]` {
+		t.Errorf("Address = %q", got)
+	}
+}

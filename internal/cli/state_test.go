@@ -78,13 +78,7 @@ func TestStateBackupText(t *testing.T) {
 	if stderr != "" {
 		t.Errorf("stderr = %q, want empty", stderr)
 	}
-	wantPrefix := "backup " + filepath.Join(backupRoot, "dev") + string(filepath.Separator)
-	if !strings.HasPrefix(stdout, wantPrefix) {
-		t.Errorf("stdout = %q, want it to start with %q", stdout, wantPrefix)
-	}
-	if !strings.Contains(stdout, " version="+meta.VersionID+" sha256=") || !strings.HasSuffix(stdout, " size=24\n") {
-		t.Errorf("stdout = %q, want version, sha256 and size", stdout)
-	}
+	assertStateBackupTextOutput(t, stdout, backupRoot, meta.VersionID)
 	if calls := bucket.MutatingCalls(); len(calls) != 0 {
 		t.Errorf("state backup issued mutating calls %v, want none", calls)
 	}
@@ -92,6 +86,41 @@ func TestStateBackupText(t *testing.T) {
 	if len(records) != 1 || records[0].Command != "state backup" || records[0].Env != "dev" ||
 		records[0].Bucket != setupBucket || records[0].Result != "ok" {
 		t.Errorf("audit records = %+v, want one state backup record on dev and the bucket", records)
+	}
+}
+
+func assertStateBackupTextOutput(t *testing.T, stdout, backupRoot, versionID string) {
+	t.Helper()
+	wantPrefix := "backup " + filepath.Join(backupRoot, "dev") + string(filepath.Separator)
+	if !strings.HasPrefix(stdout, wantPrefix) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, wantPrefix)
+	}
+	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], " version="+versionID+" sha256=") || !strings.HasSuffix(lines[0], " size=24") {
+		t.Errorf("stdout = %q, want the backup line with version, sha256 and size", stdout)
+	}
+	if lines[1] != "pruned 0 backups" {
+		t.Errorf("pruned line = %q, want pruned 0 backups", lines[1])
+	}
+}
+
+func assertStateBackupDocument(t *testing.T, doc map[string]any, meta awsapi.ObjectMeta, body []byte) {
+	t.Helper()
+	if len(doc) != 9 {
+		t.Errorf("json document keys = %v, want the 9 backup fields", doc)
+	}
+	if doc["pruned"] != float64(0) {
+		t.Errorf("pruned = %v, want 0", doc["pruned"])
+	}
+	if doc["env"] != "dev" || doc["bucket"] != setupBucket || doc["key"] != cliStateKey {
+		t.Errorf("document identity = %v, want env/bucket/key", doc)
+	}
+	if doc["version_id"] != meta.VersionID || doc["size"] != float64(len(body)) {
+		t.Errorf("document version/size = %v/%v, want %s/%d", doc["version_id"], doc["size"], meta.VersionID, len(body))
+	}
+	path, _ := doc["path"].(string)
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("backup path %q does not exist: %v", path, err)
 	}
 }
 
@@ -111,19 +140,7 @@ func TestStateBackupJSON(t *testing.T) {
 		t.Errorf("json stderr = %q, want empty", stderr)
 	}
 	doc := readJSONDocument(t, stdout)
-	if len(doc) != 8 {
-		t.Errorf("json document keys = %v, want the 8 backup fields", doc)
-	}
-	if doc["env"] != "dev" || doc["bucket"] != setupBucket || doc["key"] != cliStateKey {
-		t.Errorf("document identity = %v, want env/bucket/key", doc)
-	}
-	if doc["version_id"] != meta.VersionID || doc["size"] != float64(len(body)) {
-		t.Errorf("document version/size = %v/%v, want %s/%d", doc["version_id"], doc["size"], meta.VersionID, len(body))
-	}
-	path, _ := doc["path"].(string)
-	if _, err := os.Stat(path); err != nil {
-		t.Errorf("backup path %q does not exist: %v", path, err)
-	}
+	assertStateBackupDocument(t, doc, meta, body)
 	if records := readAuditRecords(t, auditPath); len(records) != 1 || records[0].Command != "state backup" {
 		t.Errorf("audit records = %+v, want one state backup record", records)
 	}

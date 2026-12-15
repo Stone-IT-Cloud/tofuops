@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -60,6 +61,8 @@ func TestMinimalConfigAppliesDefaults(t *testing.T) {
 		"Repo.TFVarsDir":            {cfg.Repo.TFVarsDir, "envs"},
 		"Repo.MinTofuVersion":       {cfg.Repo.MinTofuVersion, "1.13.0"},
 		"Repo.PreCommit.TFLintConf": {cfg.Repo.PreCommit.TFLintConfig, ".tflint.hcl"},
+		"Backups.KeepLast":          {strconv.Itoa(cfg.Backups.KeepLast), "20"},
+		"Backups.MaxAgeDays":        {strconv.Itoa(cfg.Backups.MaxAgeDays), "30"},
 	}
 	for field, pair := range cases {
 		if pair[0] != pair[1] {
@@ -93,6 +96,38 @@ func TestDerivedNames(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, pair[0], pair[1])
 		}
 	}
+}
+
+func TestBackupRetentionDefaultsOnlyAbsentFields(t *testing.T) {
+	cases := []struct {
+		name     string
+		extra    string
+		keepLast int
+		maxAge   int
+	}{
+		{"section absent", "", 20, 30},
+		{"keep_last only", "backups:\n  keep_last: 5\n", 5, 30},
+		{"max_age only", "backups:\n  max_age_days: 7\n", 20, 7},
+		{"zero keep_last disables the count bound", "backups:\n  keep_last: 0\n  max_age_days: 7\n", 0, 7},
+		{"zero max_age disables the age bound", "backups:\n  keep_last: 5\n  max_age_days: 0\n", 5, 0},
+	}
+	for _, tc := range cases {
+		cfg, err := load(t, minimalYAML+tc.extra)
+		if err != nil {
+			t.Fatalf("%s: LoadBytes: %v", tc.name, err)
+		}
+		if cfg.Backups.KeepLast != tc.keepLast || cfg.Backups.MaxAgeDays != tc.maxAge {
+			t.Errorf("%s: backups = %d/%d, want %d/%d", tc.name, cfg.Backups.KeepLast, cfg.Backups.MaxAgeDays, tc.keepLast, tc.maxAge)
+		}
+	}
+}
+
+func TestValidationRejectsBrokenBackups(t *testing.T) {
+	assertBrokenConfig(t, []brokenCase{
+		{"negative keep_last", minimalYAML + "backups: {keep_last: -1}\n", "backups.keep_last"},
+		{"negative max_age_days", minimalYAML + "backups: {max_age_days: -2}\n", "backups.max_age_days"},
+		{"both bounds zero", minimalYAML + "backups: {keep_last: 0, max_age_days: 0}\n", "backups"},
+	})
 }
 
 func TestSecretEntryPerKind(t *testing.T) {
@@ -216,6 +251,7 @@ func TestUnknownFieldsAreRejectedNamingFieldAndFile(t *testing.T) {
 	}{
 		{"top level", minimalYAML + "surprise: true\n", "surprise"},
 		{"nested", withState("  region: us-east-1\n"), "region"},
+		{"backups", minimalYAML + "backups: {keep_last: 5, surprise: 1}\n", "surprise"},
 	}
 	for _, tc := range cases {
 		_, err := config.LoadBytes([]byte(tc.body), "configs/tofuops.yaml")

@@ -6,6 +6,7 @@ package audit
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,6 +19,10 @@ import (
 
 // EnvAuditLog names the environment variable that overrides the audit log path.
 const EnvAuditLog = "TOFUOPS_AUDIT_LOG"
+
+// StreamPath is the TOFUOPS_AUDIT_LOG value that streams JSONL records instead
+// of writing a file.
+const StreamPath = "-"
 
 // Record is one line of the audit log. Every field except ts, tool, command,
 // result and exit_code is omitted when empty. Store, Entry, Keys and Actions
@@ -67,13 +72,16 @@ func ResolvePath() string {
 	return filepath.Join(home, ".local", "state", "tofuops", "audit.jsonl")
 }
 
-// Writer appends records to one audit log file.
+// Writer appends records to one audit log file or to a stream when stream is
+// set.
 type Writer struct {
-	Path string
-	mu   sync.Mutex
+	Path   string
+	stream io.Writer
+	mu     sync.Mutex
 }
 
-// NewWriter returns a writer for path; an empty path resolves through ResolvePath.
+// NewWriter returns a writer for path; an empty path resolves through
+// ResolvePath and the "-" path returns a stream writer on os.Stdout.
 func NewWriter(path string) (*Writer, error) {
 	if path == "" {
 		path = ResolvePath()
@@ -81,12 +89,34 @@ func NewWriter(path string) (*Writer, error) {
 	if path == "" {
 		return nil, exitcode.Usagef("audit log path could not be resolved; set %s", EnvAuditLog)
 	}
+	if path == StreamPath {
+		return NewStreamWriter(os.Stdout), nil
+	}
 	return &Writer{Path: path}, nil
 }
 
+// NewStreamWriter returns a writer that appends one JSON object per line to
+// stream instead of a file, with Path StreamPath.
+func NewStreamWriter(stream io.Writer) *Writer {
+	if stream == nil {
+		stream = io.Discard
+	}
+	return &Writer{Path: StreamPath, stream: stream}
+}
+
+// IsStream reports whether this writer streams records instead of writing a
+// file.
+func (w *Writer) IsStream() bool {
+	return w != nil && w.stream != nil
+}
+
 // Probe verifies that the audit log can be written before any mutating work
-// starts, creating its parent directory with mode 0700.
+// starts, creating its parent directory with mode 0700. A stream sink needs no
+// filesystem checks.
 func (w *Writer) Probe() error {
+	if w.stream != nil {
+		return nil
+	}
 	dir := filepath.Dir(w.Path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return exitcode.Usagef("audit log directory %s is not writable: %v", dir, err)
@@ -109,6 +139,12 @@ func (w *Writer) Append(rec Record) error {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.stream != nil {
+		if _, writeErr := w.stream.Write(append(line, '\n')); writeErr != nil {
+			return exitcode.AWSf("write audit stream: %v", writeErr)
+		}
+		return nil
+	}
 
 	file, err := os.OpenFile(w.Path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // audit log mode is fixed by the contract.
 	if err != nil {
@@ -134,6 +170,9 @@ func (w *Writer) Append(rec Record) error {
 // ReadLast returns the last n records in file order. A line left half-written
 // by an interrupted append is skipped.
 func (w *Writer) ReadLast(n int) ([]Record, error) {
+	if w.stream != nil {
+		return nil, exitcode.Usagef("the audit log is streaming (%s); records cannot be read back", StreamPath)
+	}
 	data, err := os.ReadFile(w.Path) //nolint:gosec // the audit log path is owned by this writer.
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

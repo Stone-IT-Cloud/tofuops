@@ -78,8 +78,8 @@ func lockReleaseCommand() Command {
 	}
 }
 
-func runLockStatus(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+func runLockStatus(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func runLockStatus(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) e
 }
 
 func runLockRelease(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}

@@ -139,20 +139,20 @@ func addRunFlags(fs *flag.FlagSet) {
 }
 
 func runRunPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}
 	start := time.Now()
 	record := audit.Record{Command: runPlanCommandName}
-	runErr := executeRunPlan(ctx, fs, stdout, stderr, &record)
+	runErr := executeRunPlan(ctx, fs, stdout, stderr, writer, &record)
 	return finishRunAudit(writer, record, start, runErr)
 }
 
 // executeRunPlan guards the invocation, plans, parses the saved plan, records
 // its SHA-256 in the audit record and reports the summary. A plan that destroys
 // or replaces resources prints its report and exits with the drift code 3.
-func executeRunPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer, record *audit.Record) error {
+func executeRunPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer, writer *audit.Writer, record *audit.Record) error {
 	cfg, spec, _, err := resolveRunInvocation(ctx, fs, stderr)
 	if err != nil {
 		return err
@@ -192,6 +192,11 @@ func executeRunPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wri
 	if err := reportRunPlan(stdout, fs, doc); err != nil {
 		return err
 	}
+	if writer.IsStream() {
+		if digestErr := writePlanDigest(planFile, spec.Env, hash); digestErr != nil {
+			return digestErr
+		}
+	}
 	if summary.Destructive() {
 		return &exitcode.Error{Code: exitcode.Drift}
 	}
@@ -199,7 +204,7 @@ func executeRunPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wri
 }
 
 func runRunApply(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -220,23 +225,7 @@ func executeRunApply(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wr
 	if planPath == "" {
 		return exitcode.Usagef("run apply requires --plan <file>")
 	}
-	cfg, spec, api, err := resolveRunInvocation(ctx, fs, stderr)
-	if err != nil {
-		return err
-	}
-	fillStateAuditRecord(record, cfg, spec.Env)
-	if statErr := verifyPlanFile(planPath); statErr != nil {
-		return statErr
-	}
-	hash, err := fileSHA256(planPath)
-	if err != nil {
-		return err
-	}
-	record.PlanSHA256 = hash
-	if recordErr := verifyPlanRecord(writer, spec.Env, planPath, hash); recordErr != nil {
-		return recordErr
-	}
-	run, err := buildRunner(ctx, cfg, spec, fs)
+	cfg, spec, api, run, err := prepareRunApply(ctx, fs, stderr, writer, record, planPath)
 	if err != nil {
 		return err
 	}
@@ -256,12 +245,49 @@ func executeRunApply(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wr
 	return applyPlan(ctx, fs, stdout, record, cfg, spec, api, run, planPath)
 }
 
+// prepareRunApply resolves the guarded invocation, verifies the plan file
+// against the active audit authority and builds the runner.
+func prepareRunApply(ctx context.Context, fs *flag.FlagSet, stderr io.Writer, writer *audit.Writer,
+	record *audit.Record, planPath string) (*config.Config, *guard.RunSpec, awsapi.BucketAPI, *runner.Runner, error) {
+	cfg, spec, api, err := resolveRunInvocation(ctx, fs, stderr)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	fillStateAuditRecord(record, cfg, spec.Env)
+	if statErr := verifyPlanFile(planPath); statErr != nil {
+		return nil, nil, nil, nil, statErr
+	}
+	hash, err := fileSHA256(planPath)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	record.PlanSHA256 = hash
+	if verifyErr := verifyPlanAuthority(writer, spec.Env, planPath, hash); verifyErr != nil {
+		return nil, nil, nil, nil, verifyErr
+	}
+	run, err := buildRunner(ctx, cfg, spec, fs)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return cfg, spec, api, run, nil
+}
+
+// verifyPlanAuthority checks the plan against the digest sidecar when the audit
+// sink streams, or against the audit records when a file log is configured.
+func verifyPlanAuthority(writer *audit.Writer, env, path, hash string) error {
+	if writer.IsStream() {
+		return verifyPlanDigest(path, env, hash)
+	}
+	return verifyPlanRecord(writer, env, path, hash)
+}
+
 // applyPlan backs up the state before any tofu call, applies the saved plan,
 // records the state version after the apply and deletes the plan file only on
 // success.
 func applyPlan(ctx context.Context, fs *flag.FlagSet, stdout io.Writer, record *audit.Record, cfg *config.Config,
 	spec *guard.RunSpec, api awsapi.BucketAPI, run *runner.Runner, planPath string) error {
-	manifest, err := state.BackupState(ctx, api, cfg.Bucket(), cfg.StateKey(spec.Env), spec.Env, cfg.Project)
+	retention := state.Retention{KeepLast: cfg.Backups.KeepLast, MaxAgeDays: cfg.Backups.MaxAgeDays}
+	manifest, _, err := state.BackupState(ctx, api, cfg.Bucket(), cfg.StateKey(spec.Env), spec.Env, cfg.Project, retention)
 	if err != nil {
 		return err
 	}

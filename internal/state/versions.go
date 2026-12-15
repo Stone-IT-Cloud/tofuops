@@ -50,7 +50,7 @@ func Restore(ctx context.Context, api awsapi.BucketAPI, bucket, key, env, projec
 	if !versionExists(versions, versionID) {
 		return RestoreResult{}, exitcode.Usagef("state version %q does not exist for %s", versionID, key)
 	}
-	current, err := BackupState(ctx, api, bucket, key, env, project)
+	current, _, err := BackupState(ctx, api, bucket, key, env, project, DefaultRetention())
 	if err != nil {
 		return RestoreResult{}, err
 	}

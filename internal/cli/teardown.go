@@ -62,7 +62,7 @@ func teardownCommand() Command {
 }
 
 func runTeardown(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}

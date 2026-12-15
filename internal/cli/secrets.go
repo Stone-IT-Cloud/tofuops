@@ -108,8 +108,8 @@ func secretsListCommand() Command {
 	}
 }
 
-func runSecretsAdd(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+func runSecretsAdd(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -118,8 +118,8 @@ func runSecretsAdd(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) e
 	return finishSecretsAudit(writer, "secrets add", flagString(fs, "env"), meta, start, runErr)
 }
 
-func runSecretsList(ctx context.Context, fs *flag.FlagSet, stdout, _ io.Writer) error {
-	writer, err := scaffoldAuditWriter()
+func runSecretsList(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) error {
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}

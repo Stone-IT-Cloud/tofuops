@@ -74,27 +74,33 @@ func BackupDir(project string) string {
 }
 
 // BackupState downloads the latest state object, writes a .tfstate copy, its
-// .json manifest and the latest.json pointer, and fails closed on any read or
-// write error. An empty state body fails without writing a file.
-func BackupState(ctx context.Context, api awsapi.BucketAPI, bucket, key, env, project string) (Manifest, error) {
+// .json manifest and the latest.json pointer, prunes old backups under
+// retention and fails closed on any read or write error. An empty state body
+// fails without writing a file. It returns the manifest and how many old
+// backup pairs were pruned.
+func BackupState(ctx context.Context, api awsapi.BucketAPI, bucket, key, env, project string, retention Retention) (Manifest, int, error) {
 	meta, body, err := api.GetObject(ctx, bucket, key, "")
 	if err != nil {
-		return Manifest{}, awsError("read state object "+key, err)
+		return Manifest{}, 0, awsError("read state object "+key, err)
 	}
 	if len(body) == 0 {
-		return Manifest{}, exitcode.AWSf("state object %s is empty", key)
+		return Manifest{}, 0, exitcode.AWSf("state object %s is empty", key)
 	}
 	now := time.Now().UTC()
 	dir := filepath.Join(BackupDir(project), env)
 	manifest := newManifest(bucket, key, meta, body, now)
 	base := backupBase(now, meta.VersionID)
-	if err := writeBackupFiles(dir, base, &manifest, body); err != nil {
-		return Manifest{}, err
+	if err = writeBackupFiles(dir, base, &manifest, body); err != nil {
+		return Manifest{}, 0, err
 	}
-	if err := writeLatest(dir, manifest); err != nil {
-		return Manifest{}, err
+	if err = writeLatest(dir, manifest); err != nil {
+		return Manifest{}, 0, err
 	}
-	return manifest, nil
+	pruned, err := PruneBackups(dir, retention, now, base)
+	if err != nil {
+		return Manifest{}, 0, err
+	}
+	return manifest, pruned, nil
 }
 
 // BackupAllVersions downloads every version under prefix, records delete

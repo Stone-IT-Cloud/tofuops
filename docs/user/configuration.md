@@ -29,6 +29,10 @@ secrets:
   kind: ssm
   prefix: tofuops
 
+backups:
+  keep_last: 20
+  max_age_days: 30
+
 github:
   org: Stone-IT-Cloud
   repo: tofuops
@@ -58,6 +62,8 @@ repo:
 | `lock.dynamodb_table` | string | only when `lock.mode` is `dynamodb` | — | `^[A-Za-z0-9_.-]{3,255}$` |
 | `secrets.kind` | enum | no | `none` | `ssm`, `sm`, `github` or `none` |
 | `secrets.prefix` | string | only when `secrets.kind` is `ssm` or `sm` | — | no leading `/` |
+| `backups.keep_last` | int | no | `20` | non-negative; `0` disables this bound |
+| `backups.max_age_days` | int | no | `30` | non-negative; `0` disables this bound |
 | `github.org` | string | yes | — | non-empty |
 | `github.repo` | string | yes | — | non-empty |
 | `github.oidc_provider_arn` | string | no | empty | empty or `^arn:aws:iam::\d{12}:oidc-provider/` |
@@ -68,7 +74,7 @@ repo:
 | `repo.pre_commit.tflint_config` | string | no | `.tflint.hcl` | non-empty |
 | `repo.min_tofu_version` | string | no | `1.13.0` | semver `MAJOR.MINOR.PATCH` |
 
-An ARN matches `^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:\d{12}:.+$`.
+An ARN matches `^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:\d{12}:.+$`. The `backups` section bounds the local state backups kept under the backup root: defaults apply when the section or a field is absent, `keep_last: 0` disables only the count bound and `max_age_days: 0` disables only the age bound, and `keep_last: 0` together with `max_age_days: 0` is rejected because it would mean no retention at all. Every backup pair older than both bounds is pruned after each successful backup; [security.md](security.md#fail-closed-state-backup) states exactly what is kept and never pruned.
 
 ## Derived names
 
@@ -98,7 +104,7 @@ A secret payload is one JSON object per environment, stored at the secret entry 
 
 | Variable | Effect |
 |----------|--------|
-| `TOFUOPS_AUDIT_LOG` | Absolute or relative path of the JSONL audit log. When unset, the log goes to `$XDG_STATE_HOME/tofuops/audit.jsonl`, else `~/.local/state/tofuops/audit.jsonl` (`%LOCALAPPDATA%\tofuops\audit.jsonl` on Windows). |
+| `TOFUOPS_AUDIT_LOG` | Absolute or relative path of the JSONL audit log. When set to `-`, records stream as JSONL to stdout, or to stderr when the command runs with `--json` so stdout stays one JSON document. When unset, the log goes to `$XDG_STATE_HOME/tofuops/audit.jsonl`, else `~/.local/state/tofuops/audit.jsonl` (`%LOCALAPPDATA%\tofuops\audit.jsonl` on Windows). |
 | `GITHUB_TOKEN` | Token the `github` secret store authenticates with. Needs `secrets: write` on the repository. |
 | `GH_TOKEN` | Fallback token used when `GITHUB_TOKEN` is unset. |
 | `GITHUB_API_URL` | Base URL of the GitHub REST API for the `github` store; defaults to `https://api.github.com`. |

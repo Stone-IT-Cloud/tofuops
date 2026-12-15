@@ -34,11 +34,13 @@ const (
 
 // Defaults applied when a field is absent.
 const (
-	defaultStateKey       = "terraform.tfstate"
-	defaultTFDir          = "tf"
-	defaultTFVarsDir      = "envs"
-	defaultTFLintConfig   = ".tflint.hcl"
-	defaultMinTofuVersion = "1.13.0"
+	defaultStateKey         = "terraform.tfstate"
+	defaultTFDir            = "tf"
+	defaultTFVarsDir        = "envs"
+	defaultTFLintConfig     = ".tflint.hcl"
+	defaultMinTofuVersion   = "1.13.0"
+	defaultBackupKeepLast   = 20
+	defaultBackupMaxAgeDays = 30
 )
 
 // Validation messages shared by several fields.
@@ -72,6 +74,7 @@ type Config struct {
 	Environments  []string `yaml:"envs"`
 	Lock          Lock     `yaml:"lock"`
 	Secrets       Secrets  `yaml:"secrets"`
+	Backups       Backups  `yaml:"backups"`
 	GitHub        GitHub   `yaml:"github"`
 	Deploy        Deploy   `yaml:"deploy"`
 	Repo          Repo     `yaml:"repo"`
@@ -95,6 +98,58 @@ type Lock struct {
 type Secrets struct {
 	Kind   string `yaml:"kind"`
 	Prefix string `yaml:"prefix"`
+}
+
+// Backups describes the local state backup retention bounds. A zero value of
+// one field disables that bound; validation rejects a negative bound and the
+// pair zero/zero.
+type Backups struct {
+	KeepLast      int `yaml:"keep_last"`
+	MaxAgeDays    int `yaml:"max_age_days"`
+	keepLastSet   bool
+	maxAgeDaysSet bool
+}
+
+// UnmarshalYAML records which backup bounds were present so an explicit 0
+// disables one bound while an absent field still receives its default.
+func (b *Backups) UnmarshalYAML(value *yaml.Node) error {
+	if value.Tag == "!!null" {
+		return nil
+	}
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: backups must be a mapping", value.Line)
+	}
+	if err := checkBackupKeys(value); err != nil {
+		return err
+	}
+	var raw struct {
+		KeepLast   *int `yaml:"keep_last"`
+		MaxAgeDays *int `yaml:"max_age_days"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	if raw.KeepLast != nil {
+		b.KeepLast = *raw.KeepLast
+		b.keepLastSet = true
+	}
+	if raw.MaxAgeDays != nil {
+		b.MaxAgeDays = *raw.MaxAgeDays
+		b.maxAgeDaysSet = true
+	}
+	return nil
+}
+
+// checkBackupKeys rejects unknown keys of the backups section, keeping the
+// known-fields guarantee of the rest of the configuration.
+func checkBackupKeys(node *yaml.Node) error {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key := node.Content[i]
+		if key.Value != "keep_last" && key.Value != "max_age_days" {
+			return fmt.Errorf("line %d: field %s not found in type config.Backups", key.Line, key.Value)
+		}
+	}
+	return nil
 }
 
 // GitHub describes the repository whose OIDC identity deploys the stacks.
@@ -171,6 +226,12 @@ func (c *Config) applyDefaults() {
 	if c.Secrets.Kind == "" {
 		c.Secrets.Kind = secretNone
 	}
+	if !c.Backups.keepLastSet {
+		c.Backups.KeepLast = defaultBackupKeepLast
+	}
+	if !c.Backups.maxAgeDaysSet {
+		c.Backups.MaxAgeDays = defaultBackupMaxAgeDays
+	}
 	if c.Repo.TFDir == "" {
 		c.Repo.TFDir = defaultTFDir
 	}
@@ -192,6 +253,7 @@ func (c *Config) validate(source string) error {
 		c.validateEnvs,
 		c.validateLock,
 		c.validateSecrets,
+		c.validateBackups,
 		c.validateGitHub,
 		c.validateDeploy,
 		c.validateRepo,
@@ -289,6 +351,19 @@ func (c *Config) validateSecrets(source string) error {
 	default:
 		return fieldErr(source, "secrets.kind", "must be one of %s, %s, %s, %s", secretSSM, secretSM, secretGitHub, secretNone)
 	}
+}
+
+func (c *Config) validateBackups(source string) error {
+	if c.Backups.KeepLast < 0 {
+		return fieldErr(source, "backups.keep_last", "must be non-negative")
+	}
+	if c.Backups.MaxAgeDays < 0 {
+		return fieldErr(source, "backups.max_age_days", "must be non-negative")
+	}
+	if c.Backups.KeepLast == 0 && c.Backups.MaxAgeDays == 0 {
+		return fieldErr(source, "backups", "backups.keep_last and backups.max_age_days must not both be 0")
+	}
+	return nil
 }
 
 func (c *Config) validateGitHub(source string) error {

@@ -96,7 +96,7 @@ func runSetup(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	writer, err := scaffoldAuditWriter()
+	writer, err := commandAuditWriter(fs, stdout, stderr)
 	if err != nil {
 		return err
 	}

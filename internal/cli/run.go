@@ -64,28 +64,43 @@ func (e *runExtraVars) Set(value string) error {
 // with a fake that records every argv and never executes the real tofu binary.
 var newExec = func() runner.Exec { return runner.OSExec{} }
 
+// runOutput carries the raw stdout and stderr of the tofu plan/apply
+// invocation in a JSON document.
+type runOutput struct {
+	Stdout string `json:"stdout"`
+	Stderr string `json:"stderr"`
+}
+
 // runPlanDocument is the JSON document printed by "run plan --json".
 type runPlanDocument struct {
-	SchemaVersion int      `json:"schema_version"`
-	Env           string   `json:"env"`
-	PlanFile      string   `json:"plan_file"`
-	PlanSHA256    string   `json:"plan_sha256"`
-	Add           int      `json:"add"`
-	Change        int      `json:"change"`
-	Destroy       int      `json:"destroy"`
-	Replace       int      `json:"replace"`
-	Destroyed     []string `json:"destroyed"`
+	SchemaVersion int                 `json:"schema_version"`
+	Env           string              `json:"env"`
+	OK            bool                `json:"ok"`
+	Error         string              `json:"error,omitempty"`
+	PlanFile      string              `json:"plan_file"`
+	PlanSHA256    string              `json:"plan_sha256"`
+	Add           int                 `json:"add"`
+	Change        int                 `json:"change"`
+	Destroy       int                 `json:"destroy"`
+	Replace       int                 `json:"replace"`
+	Destroyed     []string            `json:"destroyed"`
+	Diagnostics   []runner.Diagnostic `json:"diagnostics"`
+	Output        runOutput           `json:"output"`
 }
 
 // runApplyDocument is the JSON document printed by "run apply --json".
 type runApplyDocument struct {
-	SchemaVersion      int    `json:"schema_version"`
-	Env                string `json:"env"`
-	PlanSHA256         string `json:"plan_sha256"`
-	Applied            bool   `json:"applied"`
-	BackupPath         string `json:"backup_path"`
-	StateVersionBefore string `json:"state_version_before"`
-	StateVersionAfter  string `json:"state_version_after"`
+	SchemaVersion      int                 `json:"schema_version"`
+	Env                string              `json:"env"`
+	OK                 bool                `json:"ok"`
+	Error              string              `json:"error,omitempty"`
+	PlanSHA256         string              `json:"plan_sha256"`
+	Applied            bool                `json:"applied"`
+	BackupPath         string              `json:"backup_path"`
+	StateVersionBefore string              `json:"state_version_before"`
+	StateVersionAfter  string              `json:"state_version_after"`
+	Diagnostics        []runner.Diagnostic `json:"diagnostics"`
+	Output             runOutput           `json:"output"`
 }
 
 // runCommandGroup returns the run command with its plan and apply subcommands.
@@ -170,26 +185,18 @@ func executeRunPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wri
 		return selectErr
 	}
 	planFile := runner.PlanPath(spec.RepoRoot, spec.Env, time.Now())
-	summary, err := run.Plan(ctx, *spec, planFile)
+	configureRunWriters(run, fs, stdout, stderr)
+	result, err := run.PlanResult(ctx, *spec, planFile)
 	if err != nil {
-		return err
+		doc := failedRunPlanDocument(spec.Env, err, result)
+		return reportRunFailure(stdout, stderr, boolFlag(fs, "json"), doc, err)
 	}
 	hash, err := fileSHA256(planFile)
 	if err != nil {
 		return err
 	}
 	record.PlanSHA256 = hash
-	doc := runPlanDocument{
-		SchemaVersion: 1,
-		Env:           spec.Env,
-		PlanFile:      planFile,
-		PlanSHA256:    hash,
-		Add:           summary.Add,
-		Change:        summary.Change,
-		Destroy:       summary.Destroy,
-		Replace:       summary.Replace,
-		Destroyed:     nonNilStrings(summary.Destroyed),
-	}
+	doc := successRunPlanDocument(spec.Env, planFile, hash, result)
 	if err := reportRunPlan(stdout, fs, doc); err != nil {
 		return err
 	}
@@ -198,7 +205,7 @@ func executeRunPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wri
 			return digestErr
 		}
 	}
-	if summary.Destructive() {
+	if result.Summary.Destructive() {
 		return &exitcode.Error{Code: exitcode.Drift}
 	}
 	return nil
@@ -243,7 +250,7 @@ func executeRunApply(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wr
 			return err
 		}
 	}
-	return applyPlan(ctx, fs, stdout, record, cfg, spec, api, run, planPath)
+	return applyPlan(ctx, fs, stdout, stderr, record, cfg, spec, api, run, planPath)
 }
 
 // prepareRunApply resolves the guarded invocation, verifies the plan file
@@ -285,7 +292,7 @@ func verifyPlanAuthority(writer *audit.Writer, env, path, hash string) error {
 // applyPlan backs up the state before any tofu call, applies the saved plan,
 // records the state version after the apply and deletes the plan file only on
 // success.
-func applyPlan(ctx context.Context, fs *flag.FlagSet, stdout io.Writer, record *audit.Record, cfg *config.Config,
+func applyPlan(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer, record *audit.Record, cfg *config.Config,
 	spec *guard.RunSpec, api awsapi.BucketAPI, run *runner.Runner, planPath string) error {
 	retention := state.Retention{KeepLast: cfg.Backups.KeepLast, MaxAgeDays: cfg.Backups.MaxAgeDays}
 	manifest, _, err := state.BackupState(ctx, api, cfg.Bucket(), cfg.StateKey(spec.Env), spec.Env, cfg.Project, retention)
@@ -299,9 +306,11 @@ func applyPlan(ctx context.Context, fs *flag.FlagSet, stdout io.Writer, record *
 	if selectErr := run.WorkspaceSelect(ctx, spec.Env); selectErr != nil {
 		return selectErr
 	}
-	tail, err := run.Apply(ctx, *spec, planPath)
+	configureRunWriters(run, fs, stdout, stderr)
+	result, err := run.ApplyResult(ctx, *spec, planPath)
 	if err != nil {
-		return err
+		doc := failedRunApplyDocument(spec.Env, manifest.Path, record, err, result)
+		return reportRunFailure(stdout, stderr, boolFlag(fs, "json"), doc, err)
 	}
 	meta, err := api.HeadObject(ctx, cfg.Bucket(), cfg.StateKey(spec.Env), "")
 	if err != nil {
@@ -311,16 +320,8 @@ func applyPlan(ctx context.Context, fs *flag.FlagSet, stdout io.Writer, record *
 	if err := os.Remove(planPath); err != nil {
 		return exitcode.AWSf("delete the applied plan %s: %v", planPath, err)
 	}
-	doc := runApplyDocument{
-		SchemaVersion:      1,
-		Env:                spec.Env,
-		PlanSHA256:         record.PlanSHA256,
-		Applied:            true,
-		BackupPath:         manifest.Path,
-		StateVersionBefore: record.StateVersionBefore,
-		StateVersionAfter:  record.StateVersionAfter,
-	}
-	return reportRunApply(stdout, fs, doc, tail)
+	doc := successRunApplyDocument(spec.Env, manifest.Path, record, result)
+	return reportRunApply(stdout, fs, doc, result.Tail)
 }
 
 // resolveRunInvocation loads the configuration, builds the bucket port and runs
@@ -372,6 +373,110 @@ func buildRunner(ctx context.Context, cfg *config.Config, spec *guard.RunSpec, f
 		Env:        runner.ChildEnv(base, spec.Env, extra),
 		MinVersion: cfg.Repo.MinTofuVersion,
 	}, nil
+}
+
+// configureRunWriters points the runner at the command streams in text mode
+// and discards them in JSON mode so stdout stays one JSON document.
+func configureRunWriters(run *runner.Runner, fs *flag.FlagSet, stdout, stderr io.Writer) {
+	if boolFlag(fs, "json") {
+		run.Stdout = io.Discard
+		run.Stderr = io.Discard
+		return
+	}
+	run.Stdout = stdout
+	run.Stderr = stderr
+}
+
+// runDiagnostics parses the diagnostics of the combined captured streams.
+func runDiagnostics(stdout, stderr []byte) []runner.Diagnostic {
+	combined := make([]byte, 0, len(stdout)+len(stderr)+1)
+	combined = append(combined, stdout...)
+	combined = append(combined, '\n')
+	combined = append(combined, stderr...)
+	return runner.ParseDiagnostics(combined)
+}
+
+// newRunOutput turns the captured invocation streams into the JSON shape.
+func newRunOutput(stdout, stderr []byte) runOutput {
+	return runOutput{Stdout: string(stdout), Stderr: string(stderr)}
+}
+
+// successRunPlanDocument builds the successful run plan JSON document.
+func successRunPlanDocument(env, planFile, hash string, result runner.PlanResult) runPlanDocument {
+	return runPlanDocument{
+		SchemaVersion: 1,
+		Env:           env,
+		OK:            true,
+		PlanFile:      planFile,
+		PlanSHA256:    hash,
+		Add:           result.Summary.Add,
+		Change:        result.Summary.Change,
+		Destroy:       result.Summary.Destroy,
+		Replace:       result.Summary.Replace,
+		Destroyed:     nonNilStrings(result.Summary.Destroyed),
+		Diagnostics:   runDiagnostics(result.Stdout, result.Stderr),
+		Output:        newRunOutput(result.Stdout, result.Stderr),
+	}
+}
+
+// failedRunPlanDocument builds the run plan JSON document of a failed tofu
+// plan or show invocation.
+func failedRunPlanDocument(env string, cause error, result runner.PlanResult) runPlanDocument {
+	return runPlanDocument{
+		SchemaVersion: 1,
+		Env:           env,
+		OK:            false,
+		Error:         cause.Error(),
+		Destroyed:     []string{},
+		Diagnostics:   runDiagnostics(result.Stdout, result.Stderr),
+		Output:        newRunOutput(result.Stdout, result.Stderr),
+	}
+}
+
+// successRunApplyDocument builds the successful run apply JSON document.
+func successRunApplyDocument(env, backupPath string, record *audit.Record, result runner.ApplyResult) runApplyDocument {
+	return runApplyDocument{
+		SchemaVersion:      1,
+		Env:                env,
+		OK:                 true,
+		PlanSHA256:         record.PlanSHA256,
+		Applied:            true,
+		BackupPath:         backupPath,
+		StateVersionBefore: record.StateVersionBefore,
+		StateVersionAfter:  record.StateVersionAfter,
+		Diagnostics:        runDiagnostics(result.Stdout, result.Stderr),
+		Output:             newRunOutput(result.Stdout, result.Stderr),
+	}
+}
+
+// failedRunApplyDocument builds the run apply JSON document of a failed tofu
+// apply invocation, keeping the backup and state version already recorded.
+func failedRunApplyDocument(env, backupPath string, record *audit.Record, cause error, result runner.ApplyResult) runApplyDocument {
+	return runApplyDocument{
+		SchemaVersion:      1,
+		Env:                env,
+		OK:                 false,
+		Error:              cause.Error(),
+		PlanSHA256:         record.PlanSHA256,
+		BackupPath:         backupPath,
+		StateVersionBefore: record.StateVersionBefore,
+		Diagnostics:        runDiagnostics(result.Stdout, result.Stderr),
+		Output:             newRunOutput(result.Stdout, result.Stderr),
+	}
+}
+
+// reportRunFailure writes the failure JSON document under --json and returns a
+// silent coded error so the CLI registry does not emit a second document. In
+// text mode it returns cause unchanged for the registry to print.
+func reportRunFailure(stdout, stderr io.Writer, jsonMode bool, doc any, cause error) error {
+	if !jsonMode {
+		return cause
+	}
+	if err := json.NewEncoder(stdout).Encode(doc); err != nil {
+		return exitcode.AWSf("write the run failure document: %v", err)
+	}
+	writef(stderr, "%s: %v\n", programName, cause)
+	return &exitcode.Error{Code: exitCodeOf(cause)}
 }
 
 // runBaseEnv returns the inherited environment without TF_VAR_* and with the

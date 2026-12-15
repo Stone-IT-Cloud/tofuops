@@ -21,10 +21,12 @@ All notable changes to this project are documented in this file. The format foll
 - The published composite GitHub Action (`action.yml` at the repository root) that wraps `tofuops check --json`, `tofuops run plan` and an opt-in `plan-apply`, never passes `-auto-approve`, never accepts AWS credentials and never handles secret values, with the moving major tag (`v1` for the latest `v1.x.y`) published by the release pipeline and the usage guide in `docs/user/github-action.md`.
 - CI `docs` job and the pre-commit `docs-gate` hook that fail a pull request when a document drifts from the binary.
 - `tofuops setup` fills the audit record `actions` field with one `<verb> <step> <resource>` entry per reported action in report order, including the planned actions of a dry run and the completed actions plus the `failed` entry of a failed run, without recording any detail or secret value.
+- `tofuops run plan` and `tofuops run apply` stream the complete raw OpenTofu stdout and stderr in text mode before their summary lines, expose an agent-ready `--json` document with `ok`, optional `error`, parsed `diagnostics` and raw `output` (also on tofu failures), and parse OpenTofu `Error:`/`Warning:` blocks in `internal/runner/diagnostics.go`.
 
 ### Changed
 
 - Configuration is validated by `tofuops.yaml` schema version 1 with unknown fields rejected and derived names owned by `internal/config`.
+- `run plan` and `run apply` tofu failure messages report the parsed diagnostic summaries instead of only the trimmed stderr tail, keeping exit code 4; `--json` keeps raw tofu output off stdout and inside the document.
 - Every JSON document carries `"schema_version": 1` and `--json` never changes the exit code.
 - The Gemini code review action is pinned to v1.8.2 (`367db566763cdbd187af5f81443c524b85740ac2`), which fixes unparseable reviews.
 

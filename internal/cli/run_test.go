@@ -69,6 +69,9 @@ type runFakeExec struct {
 	calls         []runFakeCall
 	version       string
 	showJSON      string
+	planOutput    string
+	planStderr    string
+	planExit      int
 	applyOutput   string
 	applyError    string
 	workspaceFail string
@@ -91,26 +94,43 @@ func (f *runFakeExec) Run(_ context.Context, dir string, env []string, name stri
 	case "workspace":
 		return f.runWorkspace(env)
 	case "plan":
-		f.writePlanFile(args)
-		return []byte("Plan: 1 to add, 0 to change, 0 to destroy."), nil, 0, nil
+		return f.runPlan(args)
 	case "show":
 		return []byte(f.showJSON), nil, 0, nil
 	case "apply":
-		f.observeBackup()
-		if f.applyError != "" {
-			return nil, []byte(f.applyError), 1, nil
-		}
-		if f.onApply != nil {
-			f.onApply()
-		}
-		output := f.applyOutput
-		if output == "" {
-			output = runApplyOutput
-		}
-		return []byte(output), nil, 0, nil
+		return f.runApply()
 	default:
 		return nil, nil, 0, nil
 	}
+}
+
+// runPlan answers the fake tofu plan command, writing the plan file on success.
+func (f *runFakeExec) runPlan(args []string) ([]byte, []byte, int, error) {
+	if f.planExit != 0 {
+		return []byte(f.planOutput), []byte(f.planStderr), f.planExit, nil
+	}
+	f.writePlanFile(args)
+	output := f.planOutput
+	if output == "" {
+		output = "Plan: 1 to add, 0 to change, 0 to destroy.\n"
+	}
+	return []byte(output), []byte(f.planStderr), 0, nil
+}
+
+// runApply answers the fake tofu apply command after observing the backup.
+func (f *runFakeExec) runApply() ([]byte, []byte, int, error) {
+	f.observeBackup()
+	if f.applyError != "" {
+		return nil, []byte(f.applyError), 1, nil
+	}
+	if f.onApply != nil {
+		f.onApply()
+	}
+	output := f.applyOutput
+	if output == "" {
+		output = runApplyOutput
+	}
+	return []byte(output), nil, 0, nil
 }
 
 // runWorkspace mimics OpenTofu rejecting workspace select when TF_WORKSPACE
@@ -464,19 +484,30 @@ func TestRunPlanPrintsTheSummaryAndExitsThreeOnDestroy(t *testing.T) {
 func assertPlanSummaryText(t *testing.T, stdout string) string {
 	t.Helper()
 	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("stdout = %q, want summary, plan path and two destroyed addresses", stdout)
+	summaryStart := -1
+	for index, line := range lines {
+		if strings.HasPrefix(line, "plan: ") {
+			summaryStart = index
+			break
+		}
 	}
-	if lines[0] != "plan: 0 to add, 0 to change, 2 to destroy, 0 to replace" {
-		t.Errorf("summary line = %q", lines[0])
+	if summaryStart < 0 {
+		t.Fatalf("stdout = %q, want the plan summary after the streamed tofu output", stdout)
 	}
-	if !strings.HasPrefix(lines[1], "plan file: .tofuops/plans/tfplan.dev.") {
-		t.Fatalf("plan file line = %q", lines[1])
+	summary := lines[summaryStart:]
+	if len(summary) != 4 {
+		t.Fatalf("stdout = %q, want summary, plan path and two destroyed addresses after the tofu output", stdout)
 	}
-	if lines[2] != "destroyed: aws_instance.a" || lines[3] != "destroyed: aws_instance.b" {
-		t.Errorf("destroyed lines = %q, %q", lines[2], lines[3])
+	if summary[0] != "plan: 0 to add, 0 to change, 2 to destroy, 0 to replace" {
+		t.Errorf("summary line = %q", summary[0])
 	}
-	return strings.TrimPrefix(lines[1], "plan file: ")
+	if !strings.HasPrefix(summary[1], "plan file: .tofuops/plans/tfplan.dev.") {
+		t.Fatalf("plan file line = %q", summary[1])
+	}
+	if summary[2] != "destroyed: aws_instance.a" || summary[3] != "destroyed: aws_instance.b" {
+		t.Errorf("destroyed lines = %q, %q", summary[2], summary[3])
+	}
+	return strings.TrimPrefix(summary[1], "plan file: ")
 }
 
 // assertPlanAuditRecord checks the one audit record of that plan run.
@@ -855,15 +886,18 @@ func TestRunApplyTextOutputReportsTheTofuTailAndTheBackup(t *testing.T) {
 		t.Fatalf("apply exit = %d, want 0 (stderr: %s)", code, stderr)
 	}
 	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("stdout = %q, want two lines", stdout)
+	if len(lines) != 3 {
+		t.Fatalf("stdout = %q, want the raw apply output and two summary lines", stdout)
 	}
-	wantFirst := "apply complete: Apply complete! Resources: 1 added, 0 changed, 0 destroyed."
-	if lines[0] != wantFirst {
-		t.Errorf("first line = %q, want %q", lines[0], wantFirst)
+	if lines[0] != "Apply complete! Resources: 1 added, 0 changed, 0 destroyed." {
+		t.Errorf("first line = %q, want the raw tofu apply output", lines[0])
 	}
-	if !strings.HasPrefix(lines[1], "backup "+filepath.Join(fixture.backupRoot, "dev")) {
-		t.Errorf("second line = %q, want the backup path", lines[1])
+	wantSecond := "apply complete: Apply complete! Resources: 1 added, 0 changed, 0 destroyed."
+	if lines[1] != wantSecond {
+		t.Errorf("second line = %q, want %q", lines[1], wantSecond)
+	}
+	if !strings.HasPrefix(lines[2], "backup "+filepath.Join(fixture.backupRoot, "dev")) {
+		t.Errorf("third line = %q, want the backup path", lines[2])
 	}
 }
 

@@ -373,15 +373,14 @@ type rolePlan struct {
 	policy     string
 }
 
-// stepRoles reconciles the plan role and the deploy roles in scope, each with
-// its inline policy and required managed attachments.
+// stepRoles reconciles the plan role and the deploy roles in scope: the role
+// itself, its trust policy, its permissions boundary and its required managed
+// attachments. It runs before stepKMS, because a KMS key policy names the role
+// ARNs and KMS rejects a policy whose principal does not exist yet.
 func stepRoles(ctx context.Context, rec *Reconciler, cfg *config.Config, opts Options) error {
 	required := requiredManagedPolicies(cfg)
-	for _, plan := range buildRolePlans(rec, cfg, opts) {
+	for _, plan := range buildRolePlans(ctx, rec, cfg, opts) {
 		if err := ensureRole(ctx, rec, cfg, plan); err != nil {
-			return err
-		}
-		if err := ensureInlinePolicy(ctx, rec, plan); err != nil {
 			return err
 		}
 		if err := ensureRoleAttachments(ctx, rec, plan, required); err != nil {
@@ -391,14 +390,25 @@ func stepRoles(ctx context.Context, rec *Reconciler, cfg *config.Config, opts Op
 	return nil
 }
 
+// stepRolePolicies writes the managed inline policies of the roles. It runs
+// after stepKMS, because the policies name the state key ARNs.
+func stepRolePolicies(ctx context.Context, rec *Reconciler, cfg *config.Config, opts Options) error {
+	for _, plan := range buildRolePlans(ctx, rec, cfg, opts) {
+		if err := ensureInlinePolicy(ctx, rec, plan); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // buildRolePlans computes the desired role, trust policy and inline policy of
 // the plan role and every deploy role in scope.
-func buildRolePlans(rec *Reconciler, cfg *config.Config, opts Options) []rolePlan {
+func buildRolePlans(ctx context.Context, rec *Reconciler, cfg *config.Config, opts Options) []rolePlan {
 	trustCfg := *cfg
 	trustCfg.GitHub.OIDCProviderARN = rec.resolvedOIDC(cfg)
 	keyARNs := make([]string, 0, len(cfg.Envs()))
 	for _, env := range cfg.Envs() {
-		keyARNs = append(keyARNs, rec.resolvedKeyARN(cfg, env))
+		keyARNs = append(keyARNs, rec.resolvedKeyARN(ctx, cfg, env))
 	}
 	envs := scopeEnvs(cfg, opts.Env)
 	plans := make([]rolePlan, 0, len(envs)+1)
@@ -597,18 +607,18 @@ func (r *Reconciler) storeKey(env string, key resolvedKey) {
 // string. The read only fills the plan role policy, so the policy lists key
 // ARNs (the only resource an IAM policy can authorise KMS actions on) for every
 // environment even on an --env run.
-func (r *Reconciler) resolvedKeyARN(cfg *config.Config, env string) string {
+func (r *Reconciler) resolvedKeyARN(ctx context.Context, cfg *config.Config, env string) string {
 	if arn := r.keyARN(env); arn != "" {
 		return arn
 	}
 	if r.KMS == nil {
 		return ""
 	}
-	keyID, err := r.KMS.GetAlias(context.Background(), cfg.KMSAliasARN(env))
+	keyID, err := r.KMS.GetAlias(ctx, cfg.KMSAliasARN(env))
 	if err != nil {
 		return ""
 	}
-	meta, err := r.KMS.DescribeKey(context.Background(), keyID)
+	meta, err := r.KMS.DescribeKey(ctx, keyID)
 	if err != nil {
 		return ""
 	}

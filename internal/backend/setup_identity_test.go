@@ -100,13 +100,16 @@ func identityActionIDs(envs ...string) []string {
 	ids := make([]string, 0, 12+5*len(envs))
 	ids = append(ids,
 		"bucket", "versioning", "encryption", "public-access-block", "ownership",
-		"bucket-policy", "lifecycle", "tags")
+		"bucket-policy", "lifecycle", "tags", "oidc", "role:plan", "attach:plan")
+	for _, env := range envs {
+		ids = append(ids, "role:deploy:"+env, "attach:deploy:"+env)
+	}
 	for _, env := range envs {
 		ids = append(ids, "kms:"+env, "kms-alias:"+env)
 	}
-	ids = append(ids, "oidc", "role:plan", "inline:plan", "attach:plan")
+	ids = append(ids, "inline:plan")
 	for _, env := range envs {
-		ids = append(ids, "role:deploy:"+env, "inline:deploy:"+env, "attach:deploy:"+env)
+		ids = append(ids, "inline:deploy:"+env)
 	}
 	return ids
 }
@@ -409,8 +412,13 @@ func TestSetupStopsOnAPendingDeletionKey(t *testing.T) {
 			t.Errorf("kms:dev detail = %q, want %q", failed.Detail, want)
 		}
 	}
+	seenFailed := false
 	for _, action := range actions {
-		if action.ID != "kms:dev" && isIdentityAction(action.ID) {
+		if action.ID == "kms:dev" {
+			seenFailed = true
+			continue
+		}
+		if seenFailed && isIdentityAction(action.ID) {
 			t.Errorf("step %s ran after the pending-deletion failure", action.ID)
 		}
 	}

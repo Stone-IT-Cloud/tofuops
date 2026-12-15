@@ -105,15 +105,15 @@ func setupReportSteps() []setupReportStep {
 		{"bucket-policy", setupResource},
 		{"lifecycle", setupResource},
 		{"tags", setupResource},
-		{"kms:dev", aliasARN},
-		{"kms-alias:dev", "alias/linia-tfstate-dev"},
 		{"oidc", oidcARN},
 		{"role:plan", planARN},
-		{"inline:plan", planARN},
 		{"attach:plan", planARN},
 		{"role:deploy:dev", deployARN},
-		{"inline:deploy:dev", deployARN},
 		{"attach:deploy:dev", deployARN},
+		{"kms:dev", aliasARN},
+		{"kms-alias:dev", "alias/linia-tfstate-dev"},
+		{"inline:plan", planARN},
+		{"inline:deploy:dev", deployARN},
 	}
 	return steps
 }

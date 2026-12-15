@@ -49,9 +49,10 @@ var setupSteps = []step{
 	{"bucket-policy", stepBucketPolicy},
 	{"lifecycle", stepLifecycle},
 	{"tags", stepTags},
-	{"kms", stepKMS},
 	{"oidc", stepOIDC},
 	{"roles", stepRoles},
+	{"kms", stepKMS},
+	{"role-inlines", stepRolePolicies},
 	{"dynamodb", stepDynamoDB},
 }
 

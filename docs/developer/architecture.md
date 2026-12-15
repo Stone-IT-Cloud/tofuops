@@ -11,7 +11,7 @@ This guide explains how the `tofuops` packages fit together, so you can add a co
 | Package | Responsibility |
 |---------|----------------|
 | `cmd/tofuops` | Entry point: builds the signal-aware context and exits with the code returned by `cli.Run`. |
-| `internal/cli` | Subcommand registry (`map[string]Command`), flag parsing, help output, the `version`, `setup`, `env`, `secrets`, `state`, `lock` and `teardown` commands, and the mapping from errors to exit codes. Exposes `Commands()` and `FlagNames()` for the documentation gates of issue #14. |
+| `internal/cli` | Subcommand registry (`map[string]Command`), flag parsing, help output, the `version`, `setup`, `env`, `secrets`, `state`, `lock`, `teardown` and `run` commands, and the mapping from errors to exit codes. Exposes `Commands()` and `FlagNames()` (`<command>` or `<group> <subcommand>`) for the documentation gates of issue #14. |
 | `internal/exitcode` | The process exit codes (0 ok, 1 findings, 2 usage, 3 drift, 4 AWS) and the `Error` type that carries a code and an optional message through the call stack. A nil `Err` means a silent exit. |
 | `internal/config` | Loads `tofuops.yaml` with `yaml.v3` and `KnownFields(true)`, applies defaults, validates every field and owns the derived names (`Bucket`, `StateKey`, `StatePrefix`, `LockObjectKey`, `StateObjectURL`, `PlanRoleName`, `DeployRoleName`, `PlanPolicyName`, `DeployPolicyName`, `KMSAlias`, `KMSAliasARN`, `KMSAliasResourceARN`, `SecretEntry`, `Envs`). No other package recomputes a name. |
 | `internal/audit` | The append-only JSONL audit log: `Record` (fixed schema, no free-form field), `ResolvePath`, and `Writer` with `Probe`, `Append` and `ReadLast`. |
@@ -19,6 +19,8 @@ This guide explains how the `tofuops` packages fit together, so you can add a co
 | `internal/awsapi` | The AWS ports (one interface per service), the shared sentinel errors, the SDK-free value types, the SDK error → sentinel translation and the real SDK v2 adapters plus `Clients`/`New`. |
 | `internal/awsapi/fakes` | In-memory fakes implementing every port, with a `Calls []string` recorder, seeding helpers and `SetError` injection. Imports no AWS SDK. |
 | `internal/backend` | The reconcile engine (`Reconciler`, `Action`), the desired documents of the state backend (bucket policy and its merge, encryption, lifecycle, tags, ownership, public access block, IAM trust and inline policies, KMS key policy and `NormalizePolicy`), the bucket and identity steps of `setup`, the setup concurrency lock and the AST scan that proves no delete call exists outside the lock release. |
+| `internal/guard` | The guard of a tofu invocation: `Resolve(ctx, ResolveInput) (*RunSpec, error)` validates the environment (`--env` over `TOFUOPS_ENV`), requires `TOFU_TFVARS_FILE` to be the repository tfvars file of that environment, refuses a `stack` value that names another environment, checks the state object with `HeadObject`, keeps `lock.mode` and the backend `use_lockfile` declaration in agreement and rejects the forbidden passthrough flags while warning on `-target`. Every failure happens before any `tofu` child process starts. |
+| `internal/runner` | The `tofu` child-process boundary: the `Exec` interface with its `os/exec` implementation and the fake of the tests, `Runner` (`Version`, `WorkspaceSelect`, `Plan`, `ShowJSON`, `Apply`), the child environment (`ChildEnv`: `TF_WORKSPACE`, `TF_IN_AUTOMATION=1`, `TF_INPUT=0`, payload and `--extra-var` `TF_VAR_*`), the saved plan path (`PlanPath`) and the summary parser of `tofu show -json` (`ParseSummary`). |
 | `internal/state` | The state-safety helpers: the approval contract (`Approval`, `Require`, the only reader of `TOFUOPS_ALLOW_DESTROY`), the fail-closed backup (`Manifest`, `BackupState`, `BackupAllVersions`, `LatestBackup`), version listing and restore (`List`, `Restore` with the pre-restore backup and restore manifest), the S3 lock helpers (`LockStatus`, `Status`, `Release`, the single approved `DeleteObject` for a released lock) and the guarded bucket teardown (`Teardown`, `TeardownIndex`, `TeardownResult`, the only approved `DeleteObjects`/`DeleteBucket` path). |
 | `internal/vault` | The secret payload model (`Payload`, `ParseJSON`, `Merge`, `Diff`, `ValidateKeys`), the `Store` contract with its sentinels, the SSM, Secrets Manager and GitHub adapters, and the `Loader` that turns a payload into the `TF_VAR_*` environment of a child process. |
 | `internal/workflows` | Test-only package. It parses `.github/workflows/*.yml`, `.goreleaser.yaml`, `.golangci.yml` and `.pre-commit-config.yaml`, and runs the scripts in `scripts/`, so a loosened threshold, an unpinned action or a bypassed gate fails a test. |
@@ -103,9 +105,52 @@ The OIDC step resolves the provider once per run: a configured `github.oidc_prov
 
 The concurrency lock (`lock.go`) is one object, `tofuops/setup.lock`, inside the state bucket. `Acquire(ctx, bucket, name, holder)` writes it with `IfNoneMatch: "*"` and the body `{"holder":"<caller arn>","since":"<RFC3339>","ttl_seconds":900}`. When the object exists the put fails with `ErrPreconditionFailed`; the lock is then read back and refused with exit 2 naming the holder, its `since` timestamp and the age while it is younger than 15 minutes, or replaced with `IfMatch` on the ETag it was read with when it is stale, retrying the age check once if the conditional write loses a race — a lost race fails the precondition rather than deleting or overwriting a lock another run just took. `Acquire` returns the release function, which deletes exactly the version the run wrote — the only delete call in the package, enforced by the semgrep rule `tofuops-no-delete-outside-approval` and by the AST scan in `setup_ports_test.go`, which parses every non-test source of the package (including `iam_docs.go` and `setup_identity.go`) and allows `DeleteObject` in `lock.go` only. `Run` takes the lock after the three leading steps, because the lock lives inside the bucket: the bucket must exist (`stepBucket`), its location must match `cfg.region` (`stepBucketLocation`) and versioning must be enabled (`stepVersioning`) so the lock write returns a version that release can delete precisely. Enabling versioning is idempotent and never disables it, and a region mismatch refuses the run without a single write. A dry run takes no lock at all. `CheckAccount` runs before every write: the CLI reads `STS.CallerIdentity` and stops with exit 2 naming both accounts when the caller account differs from `account_id`.
 
+## The run command: guard, version, workspace, plan, show, apply
+
+`run plan` and `run apply` are the only commands that execute `tofu`, and they do it through the `runner.Exec` boundary so no test ever starts the real binary: `internal/cli` keeps the process exec behind the `newExec` seam and injects the recording fake, exactly as it injects the AWS fakes through `newBucketAPI` and `newAWSClients`. The sequence of one `run plan` is:
+
+```
+config.Load -> guard.Resolve -> runner.Version -> runner.WorkspaceSelect
+            -> runner.Plan (writes the plan file, then ShowJSON) -> SHA-256 -> audit record -> report
+```
+
+and the sequence of one `run apply` is:
+
+```
+config.Load -> guard.Resolve -> --plan is a regular file -> SHA-256 of the plan
+            -> audit verification (last 200 records: command "run plan", same env, same plan_sha256, result ok)
+            -> runner.ShowJSON -> destroy gate -> approval.Require (destructive plans only)
+            -> state.BackupState -> runner.Version -> runner.WorkspaceSelect -> runner.Apply
+            -> HeadObject (state_version_after) -> delete the plan file -> audit record -> report
+```
+
+`internal/guard` owns every rule that decides whether a tofu invocation may start at all. `ResolveInput` carries the `--env` flag, `os.Environ()`, the `--repo` path, the `*config.Config`, the `BucketAPI` used for the `HeadObject` state check, the passthrough arguments and the stderr writer of the `-target` warning. `Resolve` returns a `RunSpec{Env, RepoRoot, TfDir, TfvarsPath, StateKey, Workspace, TFWorkspaceEnv, Passthrough}` and runs the checks in a fixed order so the cheapest and most dangerous mistake fails first: environment (exit 2 naming the configured environments), passthrough flags (exit 2 naming the forbidden ones), tfvars path and `stack` value (exit 2), backend `use_lockfile` against `lock.mode` (exit 2 naming both settings), state object existence (`ErrNotFound` → exit 2 with the `s3://` URL, any other AWS failure → exit 4). Relative tfvars paths resolve from the current working directory, and the required file must be the exact repository file `<repo>/<tf_dir>/<tfvars_dir>/<env>.tfvars`; the check rejects a nested path instead of parsing a file that is not the one `-var-file` would hand to `tofu`.
+
+`internal/runner` owns the process interface and the argv:
+
+```go
+type Exec interface {
+    Run(ctx context.Context, dir string, env []string, name string, args ...string) (stdout, stderr []byte, exitCode int, err error)
+}
+
+type Runner struct {
+    TofuPath   string
+    Exec       Exec
+    Dir        string
+    Env        []string
+    MinVersion string
+}
+```
+
+`OSExec` runs the process with the injected directory and the complete child environment, captures both streams and reports `exitCode = -1` when the process could not start. `Runner.Version` parses `tofu version -json` (`terraform_version`) and refuses a binary older than `MinVersion` with `tofu <found> is older than the required <min>` or, when the binary is missing, with an install hint (exit 2). `WorkspaceSelect` runs `tofu workspace select <env>` and never `workspace new`; a failure exits 2 with what tofu printed. `Plan` runs `tofu plan -input=false -lock=false -var-file=<tfvars> -out=<absolute plan>` plus the validated passthrough arguments, creates the plan directory with mode 0700 and returns the summary parsed by `ShowJSON` from the saved plan. `ShowJSON` runs `tofu show -json <plan>` and `ParseSummary` counts `resource_changes[].change.actions`: `["create"]` → `Add`, `["update"]` → `Change`, `["delete"]` → `Destroy`, `["delete","create"]` or `["create","delete"]` → `Replace`; `Destroyed` lists the deleted and replaced addresses and `ResourcesChanged` every non-no-op address, so the destroy gate is `Destroy > 0 || Replace > 0`. `Apply` runs `tofu apply -input=false <plan>` with no `-var-file` and no `-auto-approve` and returns the last non-empty stdout line. Every filesystem path handed to tofu is made absolute first, because tofu runs with `Dir` set to the OpenTofu directory while the caller's `--plan` or `--repo` is relative to the process working directory.
+
+The child environment keeps one owner: `vault.Loader.ChildEnv` removes every inherited `TF_VAR_*` and appends the payload `TF_VAR_*` (or `vault.BaseEnv` does the removal alone when `secrets.kind` is `none`), and `runner.ChildEnv` adds `TF_WORKSPACE=<env>`, `TF_IN_AUTOMATION=1`, `TF_INPUT=0` and the sorted `--extra-var` values as `TF_VAR_<KEY>`, replacing any inherited entry of the same name. The `--extra-var` flag validates each key through `vault.Payload.Validate`, so the key pattern and the newline rule stay in `internal/vault`.
+
+`internal/cli/run.go` owns the policy around the runner. The plan file path is `runner.PlanPath(repoRoot, env, time.Now())` = `<repo>/.tofuops/plans/tfplan.<env>.<unix>`. `run plan` records the plan SHA-256 in its audit record (`result: "ok"` for exit 0 and for the exit-3 destroy finding, `"error"` otherwise), prints the summary and exits 3 through a silent `exitcode.Error{Code: exitcode.Drift}` when the summary is destructive. `run apply` accepts only a plan whose hash appears in the last 200 audit records as a successful `run plan` of the same environment — there is no hash flag — refuses a destructive plan without `--expect-destroy` with exit 3 before the backup, asks `state.Require` for a destructive apply with `--expect-destroy`, runs `state.BackupState` before any tofu call, records `state_version_before` (the backup's version ID) and `state_version_after` (a `HeadObject` after the apply), and deletes the plan file only after both are recorded; any failure keeps the file. Both commands finish through one audit finisher (`finishRunAudit`) that appends a single record.
+
 ## Where the rest of v0.1 lands
 
-The later issues of epic #15 add `internal/guard` and `internal/runner` (`run plan` / `run apply`), `internal/check` (read-only catalogue), `internal/importer` (`import`) and `internal/precommit`. They extend `internal/backend` by appending steps to `setupSteps` and by reusing the desired documents that `internal/backend` already owns, and they consume the state-safety helpers of `internal/state` (`BackupState`, `BackupAllVersions` and `Approval.Require`).
+The later issues of epic #15 add `internal/check` (read-only catalogue), `internal/importer` (`import`) and `internal/precommit`. They extend `internal/backend` by appending steps to `setupSteps` and by reusing the desired documents that `internal/backend` already owns, and they consume the state-safety helpers of `internal/state` (`BackupState`, `BackupAllVersions` and `Approval.Require`) and the repository parser of `internal/hclrepo`.
 
 Two boundaries hold for all of them:
 

@@ -145,6 +145,91 @@ Exit codes: the child's exit code on a completed run (0 on success); 2 when `--e
 
 `env exec` prints nothing of its own: stdout and stderr belong to the child. It appends one audit record with `command: "env exec"`, the environment, the store kind, the entry, the result and the exit code — never a value.
 
+## run plan
+
+Plan one environment behind the hard environment and tfvars guard and save the plan file, so `run apply` applies exactly the plan you reviewed.
+
+```bash
+tofuops run plan --config tofuops.yaml --env <env> [--repo <path>] [--json] \
+                 [--extra-var KEY=VALUE]... [-- <tofu plan arguments>]
+```
+
+Flags:
+
+- `--env <name>` — environment to plan; defaults to `TOFUOPS_ENV`. It is required and must be one of the configured `envs`.
+- `--config <path>` — path to `tofuops.yaml`; defaults to `<repo>/tofuops.yaml`.
+- `--repo <path>` — path to the OpenTofu repository; defaults to the current directory.
+- `--extra-var KEY=VALUE` — extra `TF_VAR_<KEY>` for the child environment, repeatable and never required; the key must match `^[A-Za-z_][A-Za-z0-9_]*$`.
+- `--json` — emit one JSON document instead of text.
+- arguments after `--` — forwarded to `tofu plan`. `-target=<address>` is allowed and prints `WARNING: -target narrows the plan` to stderr, and `-refresh=false` is allowed. `-auto-approve`, `-var-file`, `-var`, `-backend-config`, `-upgrade`, `-reconfigure` and `-migrate-state` are refused with exit 2 naming them.
+
+`TOFU_TFVARS_FILE` is **mandatory** and never defaulted: it must name `tf/envs/<env>.tfvars` inside the repository (an absolute path inside the repository or a path resolved from the current directory), its base name must be `<env>.tfvars`, the file must exist, and a `stack` value that differs from `<env>` is refused naming both values.
+
+Exit codes: 0 when the plan succeeded with no destroy or replace; 3 when the plan destroys or replaces at least one resource (the report is printed and `destroyed: <address>` lines list them); 2 when the environment is missing or not configured, `TOFU_TFVARS_FILE` is missing, mismatched or outside the repository, the tfvars declares another stack, the state object does not exist, the backend `use_lockfile` disagrees with `lock.mode`, a passthrough flag is forbidden, `tofu` is missing or older than `repo.min_tofu_version`, or the workspace does not exist; 4 on a tofu execution or AWS/IO error.
+
+`run plan` loads the configuration, runs the guard (environment → passthrough flags → tfvars file → backend lock mode → state object existence), builds the child environment from the secret loader, checks `tofu version -json` against `repo.min_tofu_version`, selects the workspace with `tofu workspace select <env>` (it never creates one), runs `tofu plan -input=false -lock=false -var-file=<tfvars> -out=<plan>` and reads the saved plan back with `tofu show -json`. The plan file is `<repo>/.tofuops/plans/tfplan.<env>.<unix>` in a directory created with mode 0700. The child environment carries `TF_WORKSPACE=<env>`, `TF_IN_AUTOMATION=1`, `TF_INPUT=0`, the `TF_VAR_*` of the secret payload and the `--extra-var` values; every inherited `TF_VAR_*` is dropped.
+
+Every run appends one audit record with `command: "run plan"`, the environment, the project, the bucket, the region, the plan file SHA-256 (`plan_sha256`), the result (`ok` for a completed plan, including one that exits 3, and `error` otherwise), the exit code and the duration. `run apply` accepts only a plan whose hash such a record holds.
+
+Text output:
+
+```
+plan: 1 to add, 0 to change, 2 to destroy, 1 to replace
+plan file: .tofuops/plans/tfplan.dev.1765000000
+destroyed: aws_instance.a
+destroyed: aws_instance.b
+```
+
+A replaced address also appears under `destroyed`, because applying the plan destroys the existing object first.
+
+JSON output:
+
+```json
+{"schema_version":1,"env":"dev","plan_file":".tofuops/plans/tfplan.dev.1765000000","plan_sha256":"<hex>","add":1,"change":0,"destroy":2,"replace":1,"destroyed":["aws_instance.a","aws_instance.b"]}
+```
+
+## run apply
+
+Apply a saved plan produced by `run plan`, after the guard, the plan hash check, the destroy gate and an automatic backup of the state.
+
+```bash
+tofuops run apply --config tofuops.yaml --env <env> --plan <file> [--repo <path>] \
+                  [--expect-destroy] [--confirm <env>] [--json] [--extra-var KEY=VALUE]...
+```
+
+Flags:
+
+- `--env <name>` — environment to apply; defaults to `TOFUOPS_ENV`. It is required and must be one of the configured `envs`.
+- `--config <path>` — path to `tofuops.yaml`; defaults to `<repo>/tofuops.yaml`.
+- `--repo <path>` — path to the OpenTofu repository; defaults to the current directory.
+- `--plan <file>` — saved plan file produced by `tofuops run plan`; required, and it must be an existing regular file.
+- `--expect-destroy` — allow applying a plan that destroys or replaces resources; without it such a plan exits 3 before any backup and before any `tofu` call.
+- `--confirm <env>` — confirm a destructive apply with the exact environment name; a non-interactive shell also needs `TOFUOPS_ALLOW_DESTROY=1`.
+- `--extra-var KEY=VALUE` — extra `TF_VAR_<KEY>` for the child environment, repeatable and never required.
+- `--json` — emit one JSON document instead of text.
+- `run apply` takes no tofu arguments after `--`: any positional argument exits 2.
+
+Exit codes: 0 when the plan was applied; 3 when the plan destroys or replaces resources and `--expect-destroy` is missing; 2 when `--plan` is missing, unreadable or not a regular file, the guard refuses the invocation, the plan SHA-256 does not match any recorded `run plan` of the environment, or the approval gate refuses a destructive apply; 4 on a tofu execution or AWS/IO error, including a failed pre-apply backup.
+
+`run apply` never plans: it applies only the saved plan file. The flow is guard → `--plan` is a regular file → SHA-256 of the plan → look in the last 200 audit records for a `run plan` record with the same environment, the same `plan_sha256` and `result: ok` → `tofu show -json` summary → destroy gate → approval (`TOFUOPS_ALLOW_DESTROY=1` plus `--confirm=<env>` in a non-interactive shell, or a typed `<env>` at a TTY) → `state backup` → `tofu version -json` → `tofu workspace select <env>` → `tofu apply -input=false <plan>` → read the state version → delete the plan file. The apply argv carries no `-var-file` and no `-auto-approve`; it always passes `-input=false` and the exact plan path.
+
+The pre-apply backup writes the `.tfstate` copy, its `.json` manifest and `latest.json` under `$TOFUOPS_BACKUP_DIR/<env>/` (or `.tofuops/backups/<project>/<env>/`), so a failed backup exits 4 before any `tofu` invocation. On success the plan file is deleted after `state_version_after` is recorded; on any failure the plan file is kept for inspection. The audit record carries `command: "run apply"`, the environment, the project, the bucket, the region, `plan_sha256`, `state_version_before`, `state_version_after`, the result, the exit code and the duration.
+
+Text output:
+
+```
+apply complete: Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+backup .tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate
+```
+
+The first line carries the last non-empty line tofu printed, or `apply complete: 0 resources` when tofu printed nothing.
+
+JSON output:
+
+```json
+{"schema_version":1,"env":"dev","plan_sha256":"<hex>","applied":true,"backup_path":".tofuops/backups/linia/dev/20260102T150405.000000000Z-v1.tfstate","state_version_before":"v1","state_version_after":"v2"}
+```
+
 ## secrets add
 
 Write a secret payload to the store `tofuops.yaml` selects, merging it into the stored payload or replacing it, with a dry run that reports the actions and writes nothing.

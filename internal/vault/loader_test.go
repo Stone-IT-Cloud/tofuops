@@ -70,3 +70,19 @@ func TestChildEnvPropagatesAReadFailure(t *testing.T) {
 		t.Errorf("ChildEnv() error = %v, want ErrReadForbidden", err)
 	}
 }
+
+func TestBaseEnvDropsEveryInheritedTFVar(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"TF_VAR_STALE=inherited",
+		"TF_WORKSPACE=dev",
+		"HOME=/home/operator",
+	}
+
+	got := BaseEnv(base)
+
+	want := []string{"PATH=/usr/bin", "TF_WORKSPACE=dev", "HOME=/home/operator"}
+	if !slices.Equal(got, want) {
+		t.Errorf("BaseEnv() = %v, want %v", got, want)
+	}
+}

@@ -26,6 +26,10 @@ const (
 	KeySpecSymmetricDefault KeySpec = "SYMMETRIC_DEFAULT"
 )
 
+// KeyStatePendingDeletion is the KMS key state of a key scheduled for deletion.
+// Setup never cancels the deletion: it stops and tells the operator.
+const KeyStatePendingDeletion = "PendingDeletion"
+
 // Encryption algorithms for a bucket's default server-side encryption.
 const (
 	// EncryptionAES256 is SSE-S3.
@@ -163,6 +167,7 @@ type KeyMetadata struct {
 	Description string
 	Spec        KeySpec
 	Enabled     bool
+	KeyState    string
 }
 
 // Table describes the DynamoDB lock table.
@@ -174,6 +179,7 @@ type Table struct {
 	KeyType            string
 	KMSKeyARN          string
 	DeletionProtection bool
+	PITREnabled        bool
 }
 
 // Parameter is an SSM parameter, including its value.

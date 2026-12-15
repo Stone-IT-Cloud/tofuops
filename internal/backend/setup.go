@@ -12,8 +12,9 @@ import (
 
 // Options configure one setup run.
 type Options struct {
-	// Env limits the env-scoped steps to one environment. Bucket-level steps
-	// always run; an empty Env runs every step.
+	// Env limits the env-scoped steps (KMS key and deploy role) to one
+	// environment. Bucket-level, OIDC, plan role and conflict steps always run;
+	// an empty Env runs every environment.
 	Env string
 	// DryRun reports what the run would change and writes nothing, not even
 	// the lock.
@@ -23,6 +24,9 @@ type Options struct {
 	// KMSKeyARN is the state KMS key ARN of the env, needed when state.sse is
 	// aws:kms.
 	KMSKeyARN string
+	// Repo is the OpenTofu repository path used by the lock-mode conflict rule.
+	// Empty skips the rule.
+	Repo string
 }
 
 // step is one named step of the setup reconciliation.
@@ -33,9 +37,8 @@ type step struct {
 
 // setupSteps is the fixed order every setup run follows: bucket existence →
 // bucket location → versioning → encryption → public access block → ownership
-// → bucket policy → lifecycle → tags. Each step is idempotent on its own, and
-// later issues append their steps to the end of this slice: issue #7 adds KMS →
-// OIDC → roles → DynamoDB.
+// → bucket policy → lifecycle → tags → KMS keys → OIDC provider → roles and
+// their policies → DynamoDB lock table. Each step is idempotent on its own.
 var setupSteps = []step{
 	{"bucket", stepBucket},
 	{"bucket-location", stepBucketLocation},
@@ -46,6 +49,11 @@ var setupSteps = []step{
 	{"bucket-policy", stepBucketPolicy},
 	{"lifecycle", stepLifecycle},
 	{"tags", stepTags},
+	{"oidc", stepOIDC},
+	{"roles", stepRoles},
+	{"kms", stepKMS},
+	{"role-inlines", stepRolePolicies},
+	{"dynamodb", stepDynamoDB},
 }
 
 // lockStepCount is how many leading steps run before the lock is taken: the
@@ -78,6 +86,9 @@ func CheckAccount(ctx context.Context, cfg *config.Config, ports Ports) (awsapi.
 // releases it when the run ends and stops at the first failure. The caller
 // verifies the AWS account with CheckAccount before calling Run.
 func Run(ctx context.Context, cfg *config.Config, opts Options, ports Ports) ([]Action, error) {
+	if err := CheckLockConflict(cfg, opts.Repo); err != nil {
+		return nil, err
+	}
 	if _, err := DesiredEncryption(cfg, opts.KMSKeyARN); err != nil {
 		return nil, err
 	}

@@ -27,11 +27,14 @@ const (
 	setupResultError = "error"
 )
 
-// setupClients is the pair of AWS ports a setup run needs. *awsapi.Clients
-// satisfies it, so the command depends on the ports only.
+// setupClients are the AWS ports a setup run needs. *awsapi.Clients satisfies
+// it, so the command depends on the ports only.
 type setupClients interface {
 	STS() awsapi.STSAPI
 	Bucket() awsapi.BucketAPI
+	KMS() awsapi.KMSAPI
+	IAM() awsapi.IAMAPI
+	Dynamo() awsapi.DynamoAPI
 }
 
 // newSetupClients builds the AWS ports of a setup run. Tests replace it with
@@ -53,7 +56,7 @@ type setupDocument struct {
 func setupCommand() Command {
 	return Command{
 		Name:        setupCommandName,
-		Description: "create or repair the state bucket and its S3 configuration",
+		Description: "create or repair the state bucket, KMS keys, GitHub OIDC roles and lock table",
 		NewFlagSet: func() *flag.FlagSet {
 			fs := flag.NewFlagSet(setupCommandName, flag.ContinueOnError)
 			fs.String("config", "", "path to tofuops.yaml; defaults to <repo>/tofuops.yaml")
@@ -75,11 +78,20 @@ func runSetup(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
+	if conflictErr := backend.CheckLockConflict(cfg, flagString(fs, "repo")); conflictErr != nil {
+		return conflictErr
+	}
 	clients, err := newSetupClients(ctx, cfg.Region)
 	if err != nil {
 		return err
 	}
-	ports := backend.Ports{STS: clients.STS(), Bucket: clients.Bucket()}
+	ports := backend.Ports{
+		STS:    clients.STS(),
+		Bucket: clients.Bucket(),
+		KMS:    clients.KMS(),
+		IAM:    clients.IAM(),
+		Dynamo: clients.Dynamo(),
+	}
 	identity, err := backend.CheckAccount(ctx, cfg, ports)
 	if err != nil {
 		return err
@@ -127,7 +139,12 @@ func setupConfig(fs *flag.FlagSet) (*config.Config, string, error) {
 // setupOptions builds the backend options of the run: the caller ARN is the
 // lock holder, and aws:kms needs the state KMS key ARN of the env in scope.
 func setupOptions(fs *flag.FlagSet, cfg *config.Config, env string, identity awsapi.Identity) (backend.Options, error) {
-	opts := backend.Options{Env: env, DryRun: boolFlag(fs, "dry-run"), Holder: identity.ARN}
+	opts := backend.Options{
+		Env:    env,
+		DryRun: boolFlag(fs, "dry-run"),
+		Holder: identity.ARN,
+		Repo:   flagString(fs, "repo"),
+	}
 	if cfg.State.SSE != awsapi.EncryptionKMS {
 		return opts, nil
 	}

@@ -71,7 +71,7 @@ func packageSources(t *testing.T) map[string][]byte {
 }
 
 func TestSetupPackageHasNoDeleteCallOutsideTheLockRelease(t *testing.T) {
-	scanned := []string{"setup.go", "policy.go", "desired.go", "reconciler.go", lockFile}
+	scanned := []string{"setup.go", "policy.go", "desired.go", "reconciler.go", "iam_docs.go", "setup_identity.go", lockFile}
 	sources := packageSources(t)
 	for _, name := range scanned {
 		if _, ok := sources[name]; !ok {

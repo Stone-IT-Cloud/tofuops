@@ -75,15 +75,18 @@ func TestDerivedNames(t *testing.T) {
 	cfg := mustLoad(t, minimalYAML)
 
 	cases := map[string][2]string{
-		"StateKey":        {cfg.StateKey("dev"), "tofuops/dev/terraform.tfstate"},
-		"LockObjectKey":   {cfg.LockObjectKey("dev"), "tofuops/dev/terraform.tfstate.tflock"},
-		"StatePrefix":     {cfg.StatePrefix("dev"), "tofuops/dev/"},
-		"StateObjectURL":  {cfg.StateObjectURL("dev"), "s3://tofuops-tfstate-123456789012/tofuops/dev/terraform.tfstate"},
-		"PlanRoleName":    {cfg.PlanRoleName(), "tofuops-tofu-plan"},
-		"DeployRoleName":  {cfg.DeployRoleName("prod"), "tofuops-tofu-deploy-prod"},
-		"KMSAlias":        {cfg.KMSAlias("dev"), "tofuops-tfstate-dev"},
-		"KMSAliasARN":     {cfg.KMSAliasARN("dev"), "alias/tofuops-tfstate-dev"},
-		"SecretEntryNone": {cfg.SecretEntry("dev"), ""},
+		"StateKey":            {cfg.StateKey("dev"), "tofuops/dev/terraform.tfstate"},
+		"LockObjectKey":       {cfg.LockObjectKey("dev"), "tofuops/dev/terraform.tfstate.tflock"},
+		"StatePrefix":         {cfg.StatePrefix("dev"), "tofuops/dev/"},
+		"StateObjectURL":      {cfg.StateObjectURL("dev"), "s3://tofuops-tfstate-123456789012/tofuops/dev/terraform.tfstate"},
+		"PlanRoleName":        {cfg.PlanRoleName(), "tofuops-tofu-plan"},
+		"DeployRoleName":      {cfg.DeployRoleName("prod"), "tofuops-tofu-deploy-prod"},
+		"PlanPolicyName":      {cfg.PlanPolicyName(), "tofuops-tofu-plan-state"},
+		"DeployPolicyName":    {cfg.DeployPolicyName(), "tofuops-tofu-deploy-state"},
+		"KMSAlias":            {cfg.KMSAlias("dev"), "tofuops-tfstate-dev"},
+		"KMSAliasARN":         {cfg.KMSAliasARN("dev"), "alias/tofuops-tfstate-dev"},
+		"KMSAliasResourceARN": {cfg.KMSAliasResourceARN("dev"), "arn:aws:kms:us-east-1:123456789012:alias/tofuops-tfstate-dev"},
+		"SecretEntryNone":     {cfg.SecretEntry("dev"), ""},
 	}
 	for name, pair := range cases {
 		if pair[0] != pair[1] {

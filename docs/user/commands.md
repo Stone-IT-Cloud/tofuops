@@ -22,7 +22,7 @@ This manual lists every `tofuops` command, its flags, its exit codes and the JSO
 
 ## setup
 
-Create or repair the OpenTofu state bucket and its S3 configuration — versioning, default encryption, Block Public Access, object ownership, the managed bucket policy, lifecycle rules and tags — idempotently, with a dry run, a concurrency lock and a machine-readable action report.
+Create or repair the OpenTofu S3 state backend — the bucket and its S3 configuration, one KMS key per environment with rotation and its alias, the GitHub OIDC provider, the plan and deploy roles with their trust and inline policies and managed attachments, and the optional DynamoDB lock table — idempotently, with a dry run, a concurrency lock and a machine-readable action report.
 
 ```bash
 tofuops setup --config tofuops.yaml [--env <env>] [--dry-run] [--json] [--repo <path>]
@@ -31,27 +31,37 @@ tofuops setup --config tofuops.yaml [--env <env>] [--dry-run] [--json] [--repo <
 Flags:
 
 - `--config <path>` — path to `tofuops.yaml`; defaults to `<repo>/tofuops.yaml`.
-- `--env <name>` — limit the env-scoped steps to one environment; it must be one of the configured `envs`, and bucket-level steps always run. This release has only bucket-level steps, so `--env` validates the environment, selects the tfvars file a `state.sse: aws:kms` run reads its key from, and is recorded in the audit log.
-- `--repo <path>` — path to the OpenTofu repository; defaults to the current directory. It is read only when `state.sse` is `aws:kms`, to resolve `state_kms_key_arn` from the env tfvars file (the first configured environment when `--env` is omitted).
+- `--env <name>` — limit the env-scoped steps (the KMS key and its alias, and the `deploy-<env>` role with its inline policy and attachments) to one environment; it must be one of the configured `envs`. Bucket-level steps, the OIDC provider, the plan role and the lock-mode conflict rule always run. It also selects the tfvars file a `state.sse: aws:kms` run reads its key from and is recorded in the audit log.
+- `--repo <path>` — path to the OpenTofu repository; defaults to the current directory. It is read by the lock-mode conflict rule (`lock.mode: dynamodb` against `use_lockfile = true`) and, when `state.sse` is `aws:kms`, to resolve `state_kms_key_arn` from the env tfvars file (the first configured environment when `--env` is omitted).
 - `--dry-run` — report the actions the run would take and write nothing, not even the lock object.
 - `--json` — emit one JSON document instead of text.
 
-Exit codes: 0 when the bucket converged, or when `--dry-run` found nothing to change; 3 when `--dry-run` found at least one `would-create` or `would-update`; 2 when the configuration is invalid, `--env` is not configured, the credentials belong to another AWS account than `account_id`, the bucket lives in another region, the bucket name is taken globally, the existing bucket policy cannot be parsed, `state.sse` is `aws:kms` without a `state_kms_key_arn`, or another run holds a fresh lock; 4 on an AWS, IO or network error.
+Exit codes: 0 when the backend converged, or when `--dry-run` found nothing to change; 3 when `--dry-run` found at least one `would-create` or `would-update`; 2 when the configuration is invalid, `--env` is not configured, the credentials belong to another AWS account than `account_id`, the bucket lives in another region, the bucket name is taken globally, the existing bucket policy cannot be parsed, `state.sse` is `aws:kms` without a `state_kms_key_arn`, `lock.mode: dynamodb` is configured while the repository declares `use_lockfile = true`, or another run holds a fresh lock; 4 on an AWS, IO or network error, including a KMS key pending deletion and an OIDC provider that lacks the `sts.amazonaws.com` audience.
 
-`setup` loads the configuration, builds the AWS clients, reads `STS.CallerIdentity` and stops with exit 2 naming both accounts when the credentials belong to another account than `account_id` — before any write — then probes the audit log. It reconciles the bucket in a fixed step order: bucket existence → bucket location (a guard that records no action) → versioning → encryption → public access block → ownership → bucket policy → lifecycle → tags. Every step reads the current value, computes the desired one from `tofuops.yaml`, records `unchanged` when they match and otherwise records `created` or `updated` and issues the one call that closes the gap; the run stops at the first failing step. The concurrency lock is taken after the bucket exists and its region matches, and released when the run ends. `setup` issues no delete call except the release of its own lock object: the [security guide](security.md) states the approval contract, the policy merge rule and the lock behaviour.
+`setup` loads the configuration, applies the lock-mode conflict rule and stops with exit 2 naming both settings before building any AWS client when `lock.mode: dynamodb` meets `use_lockfile = true`, then builds the AWS clients, reads `STS.CallerIdentity` and stops with exit 2 naming both accounts when the credentials belong to another account than `account_id` — before any write — then probes the audit log. It reconciles the backend in a fixed step order: bucket existence → bucket location (a guard that records no action) → versioning → encryption → public access block → ownership → bucket policy → lifecycle → tags → GitHub OIDC provider → plan role and `deploy-<env>` roles with their managed attachments → KMS key and alias per environment → the managed inline policies of the roles → DynamoDB lock table when `lock.mode` is `dynamodb`. Roles come before the keys and the inline policies after them because KMS rejects a key policy whose role principal does not exist yet and the inline policies name the key ARNs. Every step reads the current value, computes the desired one from `tofuops.yaml`, records `unchanged` when they match and otherwise records `created` or `updated` and issues the call that closes the gap; the run stops at the first failing step. The concurrency lock is taken after the bucket exists and its region matches, and released when the run ends. `setup` issues no delete call except the release of its own lock object: the [security guide](security.md) states the approval contract, the identity rules, the policy merge rule and the lock behaviour.
 
-Text output: one line per action `<action>  <id>  <resource>`, then the summary `N created, M updated, K unchanged`, then `nothing to do` when no step was created or updated. In a dry run the actions read `would-create`, `would-update` or `unchanged`, and the summary counts them as the steps they stand for.
+The identity steps reconcile:
+
+- one KMS key per environment, described `OpenTofu state encryption <project>/<env>` and tagged `managed-by=tofuops`, `project` and `stack=<env>`, with automatic rotation on, its key policy and the alias `<project>-tfstate-<env>` pointing at it;
+- the GitHub Actions OIDC provider: a configured `github.oidc_provider_arn` is read, an existing provider for `https://token.actions.githubusercontent.com` is reused through `ListOpenIDConnectProviders` and `GetOpenIDConnectProvider`, and a missing provider is created with the `sts.amazonaws.com` audience and the two well-known GitHub thumbprints; a provider without `sts.amazonaws.com` in its client IDs fails with no role created;
+- the `<project>-tofu-plan` role and one `<project>-tofu-deploy-<env>` role per environment, with the exact trust policies, the inline policies `<project>-tofu-plan-state` and `<project>-tofu-deploy-state`, the `ReadOnlyAccess` plus `deploy.extra_managed_policy_arns` managed attachments, and the optional `deploy.permissions_boundary_arn`;
+- the DynamoDB lock table `lock.dynamodb_table` when `lock.mode` is `dynamodb`, created with hash key `LockID`, point-in-time recovery and deletion protection enabled; when `lock.mode` is `s3` no DynamoDB call is issued at all.
+
+Text output: one line per action `<action>  <id>  <resource>`, then the summary `N created, M updated, K unchanged`, then `nothing to do` when no step was created or updated. In a dry run the actions read `would-create`, `would-update` or `unchanged`, and the summary counts them as the steps they stand for. The action ids are `bucket`, `bucket-location` (no action), `versioning`, `encryption`, `public-access-block`, `ownership`, `bucket-policy`, `lifecycle`, `tags`, `oidc`, `role:plan`, `attach:plan`, `role:deploy:<env>`, `attach:deploy:<env>`, `kms:<env>`, `kms-alias:<env>`, `inline:plan`, `inline:deploy:<env>` and `dynamodb`.
 
 ```
 created  bucket  s3://linia-tfstate-454334563305
-created  versioning  s3://linia-tfstate-454334563305
-8 created, 0 updated, 0 unchanged
+created  oidc  arn:aws:iam::454334563305:oidc-provider/token.actions.githubusercontent.com
+created  role:deploy:dev  arn:aws:iam::454334563305:role/linia-tofu-deploy-dev
+created  kms:dev  arn:aws:kms:us-east-1:454334563305:alias/linia-tfstate-dev
+created  inline:plan  arn:aws:iam::454334563305:role/linia-tofu-plan
+17 created, 0 updated, 0 unchanged
 ```
 
 JSON output:
 
 ```json
-{"schema_version":1,"ok":true,"dry_run":false,"account":"454334563305","region":"us-east-1","actions":[{"id":"bucket","resource":"s3://linia-tfstate-454334563305","action":"created"}]}
+{"schema_version":1,"ok":true,"dry_run":false,"account":"454334563305","region":"us-east-1","actions":[{"id":"bucket","resource":"s3://linia-tfstate-454334563305","action":"created"},{"id":"oidc","resource":"arn:aws:iam::454334563305:oidc-provider/token.actions.githubusercontent.com","action":"created"},{"id":"kms:dev","resource":"arn:aws:kms:us-east-1:454334563305:alias/linia-tfstate-dev","action":"created"}]}
 ```
 
 When reconciliation fails after it already created or updated something, `--json` still prints the report with `"ok":false` and the actions recorded so far, the failed action carrying its `detail`; the failure message goes to stderr and stdout keeps exactly one JSON document. A run that failed before making any change prints no report.

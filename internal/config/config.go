@@ -363,11 +363,23 @@ func (c *Config) PlanRoleName() string { return c.Project + "-tofu-plan" }
 // DeployRoleName returns the IAM role name used to deploy env.
 func (c *Config) DeployRoleName(env string) string { return c.Project + "-tofu-deploy-" + env }
 
+// PlanPolicyName returns the inline policy name on the plan role.
+func (c *Config) PlanPolicyName() string { return c.Project + "-tofu-plan-state" }
+
+// DeployPolicyName returns the inline policy name on every deploy role.
+func (c *Config) DeployPolicyName() string { return c.Project + "-tofu-deploy-state" }
+
 // KMSAlias returns the KMS key alias of env, without the alias/ prefix.
 func (c *Config) KMSAlias(env string) string { return c.Project + "-tfstate-" + env }
 
 // KMSAliasARN returns the full KMS alias ARN of env.
 func (c *Config) KMSAliasARN(env string) string { return "alias/" + c.KMSAlias(env) }
+
+// KMSAliasResourceARN returns the ARN of the KMS alias of env, as an IAM
+// policy resource.
+func (c *Config) KMSAliasResourceARN(env string) string {
+	return "arn:aws:kms:" + c.Region + ":" + c.AccountID + ":alias/" + c.KMSAlias(env)
+}
 
 // SecretEntry returns the secret store entry of env, or an empty string when
 // no secret store is configured.

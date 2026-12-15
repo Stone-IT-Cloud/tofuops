@@ -1,3 +1,7 @@
 # Owners of every path in this repository. They are requested for review on each
 # pull request and are accountable for the guardrails described in AGENTS.md.
 * @alecavallo @Stone-IT-Cloud
+
+# CI workflows and documentation have a single accountable owner.
+/.github/workflows/ @alecavallo
+/docs/ @alecavallo

@@ -8,7 +8,7 @@ This guide explains how a merge to `main` becomes a tagged release with binaries
 
 1. Checks out `github.event.workflow_run.head_sha` with full history and tags. The run is bound to the commit whose CI passed, never to the moving tip of `main`, and it only runs for a successful `push` of this repository — a fork pull request that turns CI green never starts a release.
 2. Computes the next version with `scripts/next-release-version.sh`.
-3. Creates an annotated tag `vX.Y.Z` on that commit and pushes it.
+3. Creates an annotated tag `vX.Y.Z` on that commit and pushes it with `scripts/publish-release-tag.sh`, which retries a rejected push and never reuses a tag that points at another commit.
 4. Runs `goreleaser release --clean` (goreleaser v2) with `GITHUB_TOKEN`, which builds the artifacts and publishes the GitHub Release.
 
 Each commit gets its own concurrency group (`release-<head_sha>`), so a pending release for one merge is never replaced by the release of another merge. Before tagging, the workflow reads the existing tag with `git rev-parse -q --verify "refs/tags/$NEXT_VERSION^{commit}"`: a tag that already points at this commit is a no-op, and a tag that points at a different commit fails the run loudly instead of publishing the wrong code.

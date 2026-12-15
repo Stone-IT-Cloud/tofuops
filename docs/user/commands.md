@@ -20,6 +20,20 @@ This manual lists every `tofuops` command, its flags, its exit codes and the JSO
 | 3 | drift or destroy detected in a plan |
 | 4 | AWS / IO / network error |
 
+## Environment variables
+
+| Variable | Used by | Default | Effect |
+|----------|---------|---------|--------|
+| `TOFUOPS_ENV` | `run plan`, `run apply` | unset | Environment name used when `--env` is omitted; `--env` always wins. It must be one of the configured `envs`. |
+| `TOFU_TFVARS_FILE` | `run plan`, `run apply` | unset | Mandatory repository tfvars file `tf/envs/<env>.tfvars`; never defaulted. |
+| `TOFUOPS_ALLOW_DESTROY` | `state restore`, `lock release`, `teardown`, destructive `run apply` | unset | Set to `1` to approve a destructive run in a non-interactive shell, together with a matching `--confirm=<resource>`. |
+| `TOFUOPS_AUDIT_LOG` | every command that records an audit entry | `$XDG_STATE_HOME/tofuops/audit.jsonl`, else `~/.local/state/tofuops/audit.jsonl` (`%LOCALAPPDATA%\tofuops\audit.jsonl` on Windows) | Path of the append-only JSONL audit log. |
+| `TOFUOPS_BACKUP_DIR` | `state backup`, `state restore`, `lock release`, `teardown`, `run apply` | `.tofuops/backups/<project>` under the working directory | Root directory of state, restore, lock and teardown backups. |
+| `GITHUB_TOKEN` | `secrets add`, `secrets list` with `secrets.kind: github` | unset | GitHub token authenticated with `secrets: write` on the repository. |
+| `GH_TOKEN` | `secrets add`, `secrets list` with `secrets.kind: github` | unset | Fallback token used when `GITHUB_TOKEN` is unset. |
+| `GITHUB_API_URL` | `secrets add`, `secrets list` with `secrets.kind: github` | `https://api.github.com` | Base URL of the GitHub REST API. |
+| `GEMINI_API_KEY` | `.github/workflows/code-review.yml` | unset | Repository secret consumed by the Gemini review workflow; the `tofuops` binary never reads it. |
+
 ## setup
 
 Create or repair the OpenTofu S3 state backend — the bucket and its S3 configuration, one KMS key per environment with rotation and its alias, the GitHub OIDC provider, the plan and deploy roles with their trust and inline policies and managed attachments, and the optional DynamoDB lock table — idempotently, with a dry run, a concurrency lock and a machine-readable action report.

@@ -11,7 +11,8 @@ Binding for every coding agent that touches this repository. Read it before the 
 Documentation is a primary deliverable of this public project, not a follow-up:
 
 - User manual: `README.md`, `docs/user/commands.md`, `configuration.md`, `checks.md`, `secrets.md`, `import.md`, `security.md`, `troubleshooting.md`.
-- Developer guide: `docs/developer/architecture.md`, `testing.md`, `releasing.md`, `importer-coverage.md`, `CONTRIBUTING.md`, `docs/adr/`.
+- Developer guide: `docs/developer/architecture.md`, `testing.md`, `releasing.md`, `importer-coverage.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `docs/adr/`.
+- Drift gates: `internal/docscheck` fails the build when a shipped document contradicts the binary, a link or anchor is broken, a placeholder remains, an ADR is missing or the changelog loses its `Unreleased` section.
 
 Rules:
 
@@ -19,6 +20,7 @@ Rules:
 - Every new command, flag or environment variable is documented in `docs/user/commands.md`; every config field in `docs/user/configuration.md`.
 - Check IDs are documented in `docs/user/checks.md`, regenerated from `tofuops check --list --markdown`.
 - Each user document opens with one paragraph stating what the reader will accomplish.
+- One ADR per design decision lives in `docs/adr/` with Status, Context, Decision and Consequences headings.
 - English only: no draft markers and no unfinished sections in shipped docs.
 
 ## Conventions
@@ -35,7 +37,7 @@ Rules:
 
 ## Repository layout
 
-`cmd/`, `internal/{cli,config,audit,hclrepo,awsapi,vault,backend,state,guard,runner,check,importer,precommit,scaffold,exitcode}`, `docs/user/`, `docs/developer/`, `docs/adr/`, `scripts/`, `testdata/`.
+`cmd/`, `internal/{cli,config,audit,hclrepo,awsapi,vault,backend,state,guard,runner,check,importer,precommit,scaffold,exitcode,docscheck}`, `docs/user/`, `docs/developer/`, `docs/adr/`, `scripts/`, `testdata/`.
 
 `internal/vault` holds the secret payload model, the SSM / Secrets Manager / GitHub store adapters and the `TF_VAR_*` loader. The directory is named `vault` instead of the issue's `internal/secrets` because the development harness blocks any path with a directory named `secrets`; every other name from issue #5 (types, files, sentinels, CLI commands, JSON fields, error strings) is unchanged.
 
@@ -60,6 +62,8 @@ go build ./...
 go vet ./...
 golangci-lint run
 go test -race ./...
+go test ./internal/docscheck/... -v
+actionlint .github/workflows/*.yml
 ./scripts/run-semgrep.sh
 make lint
 ```
@@ -68,6 +72,8 @@ make lint
 - Import boundary (`depguard`): only `internal/awsapi/**` may import `github.com/aws/aws-sdk-go-v2/service/*`.
 - Conventional commits: every commit subject follows `^(feat|fix|docs|refactor|test|perf|build|ci|chore|revert)(\(.+\))?: .+`; the `commit-msg` hook enforces it and the release pipeline derives the version from it.
 - TDD: write the failing test first (RED), then the minimal code (GREEN), then refactor with the suite green. The commit carries its test.
+- Documentation gates (`internal/docscheck`): README commands, command/flag/environment-variable coverage, configuration fields and the YAML example, `docs/user/checks.md` equality with `check --list --markdown`, placeholder markers, relative links and anchors, the ADR set, the Gemini pin, the release flow and the changelog section. They run in `go test ./...`, in the pre-commit `docs-gate` hook and in the unconditional CI `docs` job.
+- CI jobs: `lint-test` (build, vet, race tests, golangci-lint, actionlint), `pre-commit`, `build-matrix`, `sast` and `docs`; `.github/workflows/code-review.yml` runs the Gemini review and `.github/workflows/codeql.yml` runs CodeQL.
 - Supply chain: every `uses:` in `.github/workflows` is pinned to a 40-hex commit SHA with the version in a trailing comment; `.github/workflows/codeql.yml` analyses Go on every pull request and push to `main`; `.github/CODEOWNERS` names `@alecavallo` and `@Stone-IT-Cloud`.
 - SAST: `scripts/run-semgrep.sh` runs the project rules in `.semgrep/rules.yml` on every commit (pre-commit hook) and CI adds the `p/golang` and `p/secrets` packs; `make sast` runs the full set locally.
 - Never `git commit --no-verify`; never bypass a hook or a CI gate.
@@ -89,7 +95,7 @@ Every change reaches `main` through a branch and a pull request, never a direct 
 
 ## Definition of done
 
-`go build ./...`, `go vet ./...`, `golangci-lint run`, `go test -race ./...` and `pre-commit run --all-files` pass; every new behaviour has a test; the affected docs under `docs/` and `README.md` are updated in the same pull request; the PR description lists the files changed and the commands run.
+`gofmt -l .`, `go build ./...`, `go vet ./...`, `golangci-lint run`, `go test -race ./...`, `go test ./internal/docscheck/... -v` and `pre-commit run --all-files` pass; every new behaviour has a test; the affected docs under `docs/` and `README.md` are updated in the same pull request; the PR description lists the files changed and the commands run.
 
 ## What not to do
 
@@ -99,7 +105,7 @@ Every change reaches `main` through a branch and a pull request, never a direct 
 - No behaviour outside the issue scope.
 - No hook or CI bypass, no `--no-verify`.
 - No Windows-breaking assumption.
-- No `TODO` or `FIXME` left in code or in shipped docs.
+- No unfinished markers or placeholder text left in code or in shipped docs.
 
 ## Where the roadmap lives
 

@@ -143,10 +143,17 @@ func TestPreCommitLocalHooksUseTheRealGates(t *testing.T) {
 	if !ok || len(stages) != 1 || stages[0] != "commit-msg" {
 		t.Errorf("commit-msg hook stages = %v, want [commit-msg]", hooks["commit-msg"]["stages"])
 	}
-	host, ok := hooks["docs-gate"]["entry"].(string)
-	if !ok || !strings.Contains(host, "internal/docscheck") {
-		t.Errorf("docs-gate entry = %v, want the docscheck guard", hooks["docs-gate"]["entry"])
+	docsGate := hooks["docs-gate"]
+	host, ok := docsGate["entry"].(string)
+	if !ok || !strings.Contains(host, "go test ./internal/docscheck/...") {
+		t.Errorf("docs-gate entry = %v, want go test ./internal/docscheck/...", docsGate["entry"])
 	}
+	if pass, _ := docsGate["pass_filenames"].(bool); pass {
+		t.Errorf("docs-gate pass_filenames = %v, want false", docsGate["pass_filenames"])
+	}
+	containsAll(t, fmt.Sprint(docsGate["files"]), []string{
+		`\.md$`, "^docs/.*", "^internal/docscheck/.*", "^internal/cli/.*", "^internal/config/.*", "^internal/check/catalog\\.go$",
+	})
 }
 
 func TestGolangciConfigEnforcesThresholds(t *testing.T) {
@@ -434,6 +441,11 @@ func TestReadmeDocumentsInstallExitCodesAndDocs(t *testing.T) {
 func TestShippedDocsHaveNoDraftMarkers(t *testing.T) {
 	docs := [][]string{
 		{"README.md"},
+		{"AGENTS.md"},
+		{"CONTRIBUTING.md"},
+		{"SECURITY.md"},
+		{"CHANGELOG.md"},
+		{"docs", "adr", "README.md"},
 		{"docs", "user", "commands.md"},
 		{"docs", "user", "configuration.md"},
 		{"docs", "user", "checks.md"},

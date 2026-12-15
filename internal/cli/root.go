@@ -66,6 +66,16 @@ func Commands() []string {
 	return slices.Sorted(maps.Keys(commandRegistry()))
 }
 
+// Subcommands returns the sorted names of the subcommands of a command group,
+// or nil when name is not a group.
+func Subcommands(name string) []string {
+	cmd, ok := commandRegistry()[name]
+	if !ok || len(cmd.Subcommands) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(cmd.Subcommands))
+}
+
 // FlagNames returns the sorted flag names of a registered subcommand, written
 // as "<command>" or "<group> <subcommand>", or nil when it does not exist.
 func FlagNames(name string) []string {
@@ -76,13 +86,13 @@ func FlagNames(name string) []string {
 			return nil
 		}
 		subCommand, ok := cmd.Subcommands[sub]
-		if !ok {
+		if !ok || subCommand.NewFlagSet == nil {
 			return nil
 		}
 		return sortedFlagNames(subCommand)
 	}
 	cmd, ok := table[name]
-	if !ok {
+	if !ok || cmd.NewFlagSet == nil {
 		return nil
 	}
 	return sortedFlagNames(cmd)

@@ -61,17 +61,27 @@ jobs:
         run: |
           ACTIONLINT="$(go env GOPATH)/bin/actionlint"
           "$ACTIONLINT" -color .github/workflows/*.yml
-      - name: Remind about the changelog Unreleased section
-        continue-on-error: true
-        run: |
-          if [ ! -f CHANGELOG.md ] || ! grep -q '^## Unreleased' CHANGELOG.md; then
-            echo "::notice::CHANGELOG.md has no Unreleased section; issue #14 turns this reminder into a test."
-          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
           path: coverage.out
           if-no-files-found: error
+
+  # The documentation-drift gates own docs/user/checks.md equality, the command,
+  # flag, environment-variable and config coverage, links, ADRs and the
+  # changelog section. The step is unconditional: a missing package or a stale
+  # document fails the pull request instead of being skipped.
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run the documentation gates
+        run: go test ./internal/docscheck/... -v
 
   # Config validity and the file-hygiene hooks. The Go and semgrep hooks are
   # skipped here because lint-test and sast already run them.

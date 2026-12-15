@@ -20,6 +20,42 @@ This manual lists every `tofuops` command, its flags, its exit codes and the JSO
 | 3 | drift or destroy detected in a plan |
 | 4 | AWS / IO / network error |
 
+## setup
+
+Create or repair the OpenTofu state bucket and its S3 configuration — versioning, default encryption, Block Public Access, object ownership, the managed bucket policy, lifecycle rules and tags — idempotently, with a dry run, a concurrency lock and a machine-readable action report.
+
+```bash
+tofuops setup --config tofuops.yaml [--env <env>] [--dry-run] [--json] [--repo <path>]
+```
+
+Flags:
+
+- `--config <path>` — path to `tofuops.yaml`; defaults to `<repo>/tofuops.yaml`.
+- `--env <name>` — limit the env-scoped steps to one environment; it must be one of the configured `envs`, and bucket-level steps always run. This release has only bucket-level steps, so `--env` validates the environment, selects the tfvars file a `state.sse: aws:kms` run reads its key from, and is recorded in the audit log.
+- `--repo <path>` — path to the OpenTofu repository; defaults to the current directory. It is read only when `state.sse` is `aws:kms`, to resolve `state_kms_key_arn` from the env tfvars file (the first configured environment when `--env` is omitted).
+- `--dry-run` — report the actions the run would take and write nothing, not even the lock object.
+- `--json` — emit one JSON document instead of text.
+
+Exit codes: 0 when the bucket converged, or when `--dry-run` found nothing to change; 3 when `--dry-run` found at least one `would-create` or `would-update`; 2 when the configuration is invalid, `--env` is not configured, the credentials belong to another AWS account than `account_id`, the bucket lives in another region, the bucket name is taken globally, the existing bucket policy cannot be parsed, `state.sse` is `aws:kms` without a `state_kms_key_arn`, or another run holds a fresh lock; 4 on an AWS, IO or network error.
+
+`setup` loads the configuration, builds the AWS clients, reads `STS.CallerIdentity` and stops with exit 2 naming both accounts when the credentials belong to another account than `account_id` — before any write — then probes the audit log. It reconciles the bucket in a fixed step order: bucket existence → bucket location (a guard that records no action) → versioning → encryption → public access block → ownership → bucket policy → lifecycle → tags. Every step reads the current value, computes the desired one from `tofuops.yaml`, records `unchanged` when they match and otherwise records `created` or `updated` and issues the one call that closes the gap; the run stops at the first failing step. The concurrency lock is taken after the bucket exists and its region matches, and released when the run ends. `setup` issues no delete call except the release of its own lock object: the [security guide](security.md) states the approval contract, the policy merge rule and the lock behaviour.
+
+Text output: one line per action `<action>  <id>  <resource>`, then the summary `N created, M updated, K unchanged`, then `nothing to do` when no step was created or updated. In a dry run the actions read `would-create`, `would-update` or `unchanged`, and the summary counts them as the steps they stand for.
+
+```
+created  bucket  s3://linia-tfstate-454334563305
+created  versioning  s3://linia-tfstate-454334563305
+8 created, 0 updated, 0 unchanged
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"ok":true,"dry_run":false,"account":"454334563305","region":"us-east-1","actions":[{"id":"bucket","resource":"s3://linia-tfstate-454334563305","action":"created"}]}
+```
+
+Every run that gets past the account check appends one audit record with `command: "setup"`, the bucket, the account, the region, the caller ARN, the result (`ok`, `drift` or `error`), the exit code and the duration.
+
 ## version
 
 Print the version, the commit and the build date of the binary you are running, so you can confirm which release you have before scripting it or reporting a problem.

@@ -25,6 +25,7 @@ sha256sum -c SHA256SUMS
 ```bash
 tofuops version          # tofuops <version> (commit <commit>, built <date>) — MIT License
 tofuops version --json   # {"schema_version":1,"version":"...","commit":"...","date":"...","license":"MIT"}
+tofuops setup --config tofuops.yaml --dry-run   # report the actions the state bucket needs and write nothing
 tofuops --help           # list the available commands
 ```
 
@@ -42,7 +43,7 @@ tofuops --help           # list the available commands
 
 ## Documentation
 
-- User manual: [commands](docs/user/commands.md), [configuration](docs/user/configuration.md), [secrets](docs/user/secrets.md), [troubleshooting](docs/user/troubleshooting.md)
+- User manual: [commands](docs/user/commands.md), [configuration](docs/user/configuration.md), [secrets](docs/user/secrets.md), [security](docs/user/security.md), [troubleshooting](docs/user/troubleshooting.md)
 - Developer guide: [architecture](docs/developer/architecture.md), [testing](docs/developer/testing.md), [releasing](docs/developer/releasing.md)
 - Working agreement for coding agents: [AGENTS.md](AGENTS.md)
 

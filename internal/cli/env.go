@@ -179,12 +179,16 @@ func execWithSecrets(ctx context.Context, fs *flag.FlagSet, stdout, stderr io.Wr
 	if err != nil {
 		return secretsAuditMeta{}, exitCodeOf(err), err
 	}
+	repo, err := hclrepo.Load(flagString(fs, "repo"), cfg.Repo.TFDir, cfg.Repo.TFVarsDir)
+	if err != nil {
+		return secretsAuditMeta{}, exitCodeOf(err), err
+	}
 	store, err := openSecretStore(ctx, cfg)
 	if err != nil {
 		return secretsAuditMeta{}, exitCodeOf(err), err
 	}
 	meta := secretsAuditMeta{store: store.Kind(), entry: store.Entry(env)}
-	loader := vault.Loader{Store: store, Env: env}
+	loader := vault.Loader{Store: store, Env: env, Sensitive: repo.SensitiveVariables()}
 	childEnv, err := loader.ChildEnv(ctx, os.Environ())
 	if err != nil {
 		loaderErr := loaderError(store, env, err)
@@ -302,15 +306,26 @@ type scaffoldPlan struct {
 	skippedSensitive []string
 }
 
+// repoDeclaresVariable reports whether the repository declares a variable with
+// the exact name.
+func repoDeclaresVariable(repo *hclrepo.Repo, name string) bool {
+	return slices.ContainsFunc(repo.Variables, func(variable hclrepo.VariableDecl) bool {
+		return variable.Name == name
+	})
+}
+
 // planScaffold renders the tfvars skeleton. Sensitive variables are never
-// rendered: their names are only reported as skipped.
+// rendered: their names are only reported as skipped. The state KMS key
+// placeholder appears only when the repository declares that variable, so the
+// generated tfvars never triggers an undeclared-variable warning.
 func planScaffold(repo *hclrepo.Repo, env string, withConfig bool) scaffoldPlan {
 	var lines []string
 	lines = append(lines, scaffoldHeader, fmt.Sprintf("# env: %s", env), "")
 	lines = append(lines, fmt.Sprintf("%s = %q", tfvarsStackKey, env))
 	variables := []string{tfvarsStackKey}
 
-	if withConfig {
+	hasKMSPlaceholder := withConfig && repoDeclaresVariable(repo, tfvarsKMSKeyField)
+	if hasKMSPlaceholder {
 		lines = append(lines, "",
 			fmt.Sprintf("# Replace this placeholder with the %q state KMS key ARN printed by `tofuops setup`.", env),
 			fmt.Sprintf("%s = %q", tfvarsKMSKeyField, "<set the state KMS key ARN from tofuops setup>"),
@@ -321,6 +336,9 @@ func planScaffold(repo *hclrepo.Repo, env string, withConfig bool) scaffoldPlan 
 	var defaults []string
 	for _, variable := range repo.Variables {
 		if variable.Sensitive || !variable.HasDefault {
+			continue
+		}
+		if hasKMSPlaceholder && variable.Name == tfvarsKMSKeyField {
 			continue
 		}
 		defaults = append(defaults, fmt.Sprintf("# %s = %s", variable.Name, variable.DefaultRaw))

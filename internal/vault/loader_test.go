@@ -63,6 +63,27 @@ func TestChildEnvDropsInheritedTFVarAndSetsPayloadKeys(t *testing.T) {
 	}
 }
 
+func TestLoaderCanonicalizesLegacyUppercasePayloadBeforeExport(t *testing.T) {
+	loader := Loader{
+		Store:     &stubStore{payload: Payload{"SENTRY_DSN": "value-one", "GRAFANA_URL": "https://grafana.test"}},
+		Env:       "dev",
+		Sensitive: []string{"sentry_dsn", "grafana_url"},
+	}
+
+	env, err := loader.ChildEnv(context.Background(), []string{"PATH=/usr/bin"})
+	if err != nil {
+		t.Fatalf("ChildEnv() error = %v", err)
+	}
+	want := []string{
+		"PATH=/usr/bin",
+		"TF_VAR_grafana_url=https://grafana.test",
+		"TF_VAR_sentry_dsn=value-one",
+	}
+	if !slices.Equal(env, want) {
+		t.Errorf("ChildEnv() = %v, want %v", env, want)
+	}
+}
+
 func TestChildEnvPropagatesAReadFailure(t *testing.T) {
 	loader := Loader{Store: &stubStore{err: ErrReadForbidden}, Env: "dev"}
 

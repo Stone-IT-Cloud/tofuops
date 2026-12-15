@@ -55,6 +55,35 @@ func TestEnvExecSetsThePayloadEnvironmentAndDropsInheritedTFVars(t *testing.T) {
 	}
 }
 
+func TestEnvExecCanonicalizesALegacyUppercasePayload(t *testing.T) {
+	requirePOSIXShell(t)
+	root, configPath, _ := lowercaseSecretsRepo(t, secretsSSMBlock)
+	fake := &fakes.FakeSSM{}
+	fake.SeedParameter(awsapi.Parameter{
+		Name:  ssmEntryDev,
+		Value: `{"SENTRY_DSN":"` + cliSentinel + `","GRAFANA_URL":"https://grafana.test"}`,
+		Type:  awsapi.ParameterTypeSecureString,
+	})
+	withFakeSecretClients(t, fakeSecretClients{ssm: fake})
+
+	code, stdout, stderr := runCLI(t, "env", "exec", "--env", "dev", "--config", configPath,
+		"--repo", root, "--", "env")
+
+	if code != exitcode.OK {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	for _, want := range []string{"TF_VAR_sentry_dsn=" + cliSentinel, "TF_VAR_grafana_url=https://grafana.test"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("child environment does not contain %q", want)
+		}
+	}
+	for _, forbidden := range []string{"TF_VAR_SENTRY_DSN=", "TF_VAR_GRAFANA_URL="} {
+		if strings.Contains(stdout, forbidden) {
+			t.Errorf("child environment kept uppercase %q", forbidden)
+		}
+	}
+}
+
 func TestEnvExecPropagatesTheChildExitCode(t *testing.T) {
 	requirePOSIXShell(t)
 	root, configPath, auditPath := secretsRepo(t, secretsSSMBlock)

@@ -148,8 +148,9 @@ func addSecrets(ctx context.Context, fs *flag.FlagSet, stdout io.Writer) (secret
 	if err != nil {
 		return secretsAuditMeta{}, err
 	}
-	if keyErr := validatePayloadKeys(payload, cfg, flagString(fs, "repo"), boolFlag(fs, "allow-unknown")); keyErr != nil {
-		return secretsAuditMeta{}, keyErr
+	payload, err = validatePayloadKeys(payload, cfg, flagString(fs, "repo"), boolFlag(fs, "allow-unknown"))
+	if err != nil {
+		return secretsAuditMeta{}, err
 	}
 	store, err := openSecretStore(ctx, cfg)
 	if err != nil {
@@ -285,15 +286,23 @@ func readPayloadInput(path string, fromStdin bool) ([]byte, error) {
 	return data, nil
 }
 
-// validatePayloadKeys checks every key against the sensitive variables of the
-// repository, so a typo cannot write a variable OpenTofu never reads.
-func validatePayloadKeys(payload vault.Payload, cfg *config.Config, repoRoot string, allowUnknown bool) error {
+// validatePayloadKeys canonicalizes keys to the sensitive variables of the
+// repository and checks every key against them, so a typo cannot write a
+// variable OpenTofu never reads.
+func validatePayloadKeys(payload vault.Payload, cfg *config.Config, repoRoot string, allowUnknown bool) (vault.Payload, error) {
 	repo, err := hclrepo.Load(repoRoot, cfg.Repo.TFDir, cfg.Repo.TFVarsDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = vault.ValidateKeys(payload, repo.SensitiveVariables(), allowUnknown)
-	return err
+	sensitive := repo.SensitiveVariables()
+	canonical, err := vault.CanonicalizeKeys(payload, sensitive)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := vault.ValidateKeys(canonical, sensitive, allowUnknown); err != nil {
+		return nil, err
+	}
+	return canonical, nil
 }
 
 // writeOrPreview writes the payload, or under --dry-run only reports the actions

@@ -33,11 +33,11 @@ GitHub environment secrets are write-only: the API never returns a value, so `to
 tofuops secrets add --env dev --from-file payload.json --config tofuops.yaml
 ```
 
-## unknown secret keys SENTRY_DSN
+## unknown secret keys NOT_A_VARIABLE
 
-The payload contains a key that is not declared `sensitive = true` in the repository's `variables.tf`. Fix the typo, declare the variable sensitive, or pass `--allow-unknown` when the key is intentionally not read by OpenTofu. Nothing was written.
+The payload contains a key that matches no variable declared `sensitive = true` in the repository's `variables.tf`, even case-insensitively. Payload keys are the variable names as declared in `variables.tf`; keys that only differ by case are accepted and stored under the declared name. Fix the typo, declare the variable sensitive, or pass `--allow-unknown` to keep unknown keys as given when the key is intentionally not read by OpenTofu. Nothing was written.
 
-## value for SENTRY_DSN contains a newline, which is not supported by the TF_VAR export container
+## value for sentry_dsn contains a newline, which is not supported by the TF_VAR export container
 
 The payload value contains a ``\n`` or ``\r``. A `TF_VAR_*` environment variable cannot carry one. Store a single-line value (a path to a file, a base64 blob or a certificate reference) and let the consumer read the rest.
 
@@ -107,7 +107,7 @@ Only `-target=<address>` and `-refresh=false` are forwarded to `tofu plan`. `-au
 
 ## check findings
 
-`tofuops check` prints one line per finding and exits 1 when any finding is `FAIL`. Fix the condition and re-run `tofuops check`; the catalogue in [checks.md](checks.md) lists every ID, severity and condition. The remediation commands per `FAIL` family are:
+`tofuops check` prints one line per finding and exits 1 when any finding is `FAIL`. The `SEC-*` checks (`SEC-001`, `SEC-002`, `SEC-004`, `SEC-005`) run only with `--secrets`; without it they are skipped. Fix the condition and re-run `tofuops check`; the catalogue in [checks.md](checks.md) lists every ID, severity and condition. The remediation commands per `FAIL` family are:
 
 - **AWS-001** — the credentials belong to another AWS account than `account_id`. Use credentials for the configured account (for example `aws sts assume-role` or switch `AWS_PROFILE`) and re-run `tofuops check`.
 - **BK-001, BK-002, BK-003, BK-004, BK-005, BK-006 and BK-007** — the state bucket is missing, in another region, unversioned, unencrypted, public, wrong ownership, missing the managed deny policy or missing a lifecycle rule. Run `tofuops setup` and re-run `tofuops check`.

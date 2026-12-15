@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi"
 	"github.com/Stone-IT-Cloud/tofuops/internal/config"
@@ -27,7 +28,28 @@ const (
 	lockTableKeyType = "S"
 	// tagStack marks the environment a KMS key belongs to.
 	tagStack = "stack"
+	// kmsPolicyMaxAttempts bounds the retries of a transient KMS key policy
+	// principal-propagation failure.
+	kmsPolicyMaxAttempts = 4
+	// kmsPolicyBaseDelay is the first backoff of that retry loop.
+	kmsPolicyBaseDelay = 200 * time.Millisecond
 )
+
+// kmsPolicySleep waits for the retry delay, honoring context cancellation. Tests
+// replace it to observe the backoff without waiting.
+var kmsPolicySleep = sleepContext
+
+// sleepContext waits for delay or returns the context error when it ends first.
+func sleepContext(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
 
 // oidcThumbprints are the two well-known thumbprints of the GitHub Actions OIDC
 // provider, kept for compatibility with IAM's create call.
@@ -227,7 +249,7 @@ func createKMSKey(ctx context.Context, rec *Reconciler, cfg *config.Config, env,
 		return awsError("enable KMS rotation for env "+env, err)
 	}
 	desired := KMSKeyPolicy(cfg, env, roleARN(cfg, cfg.PlanRoleName()), roleARN(cfg, cfg.DeployRoleName(env)))
-	if err := rec.KMS.PutKeyPolicy(ctx, meta.KeyID, kmsPolicyName, desired); err != nil {
+	if err := putKMSKeyPolicy(ctx, rec.KMS, meta.KeyID, kmsPolicyName, desired); err != nil {
 		return awsError("put the KMS key policy of env "+env, err)
 	}
 	return nil
@@ -265,11 +287,27 @@ func repairKMSKey(ctx context.Context, rec *Reconciler, keyID, desired string, e
 		}
 	}
 	if !policyEqual {
-		if err := rec.KMS.PutKeyPolicy(ctx, keyID, kmsPolicyName, desired); err != nil {
+		if err := putKMSKeyPolicy(ctx, rec.KMS, keyID, kmsPolicyName, desired); err != nil {
 			return awsError("put the KMS key policy of "+keyID, err)
 		}
 	}
 	return nil
+}
+
+// putKMSKeyPolicy writes a key policy, retrying only the transient invalid
+// principals rejection AWS returns while a newly created IAM role propagates.
+func putKMSKeyPolicy(ctx context.Context, kms awsapi.KMSAPI, keyID, policyName, desired string) error {
+	var err error
+	for attempt := 0; attempt < kmsPolicyMaxAttempts; attempt++ {
+		err = kms.PutKeyPolicy(ctx, keyID, policyName, desired)
+		if err == nil || !errors.Is(err, awsapi.ErrPrincipalPropagation) || attempt == kmsPolicyMaxAttempts-1 {
+			return err
+		}
+		if waitErr := kmsPolicySleep(ctx, kmsPolicyBaseDelay<<attempt); waitErr != nil {
+			return waitErr
+		}
+	}
+	return err
 }
 
 // ensureKMSAlias points the environment alias at the resolved key.

@@ -17,6 +17,7 @@ import (
 	"github.com/Stone-IT-Cloud/tofuops/internal/config"
 	"github.com/Stone-IT-Cloud/tofuops/internal/exitcode"
 	"github.com/Stone-IT-Cloud/tofuops/internal/guard"
+	"github.com/Stone-IT-Cloud/tofuops/internal/hclrepo"
 	"github.com/Stone-IT-Cloud/tofuops/internal/runner"
 	"github.com/Stone-IT-Cloud/tofuops/internal/state"
 	"github.com/Stone-IT-Cloud/tofuops/internal/vault"
@@ -356,7 +357,11 @@ func buildRunner(ctx context.Context, cfg *config.Config, spec *guard.RunSpec, f
 	if err != nil {
 		return nil, err
 	}
-	base, err := runBaseEnv(ctx, cfg, spec.Env)
+	repo, err := hclrepo.Load(spec.RepoRoot, cfg.Repo.TFDir, cfg.Repo.TFVarsDir)
+	if err != nil {
+		return nil, err
+	}
+	base, err := runBaseEnv(ctx, cfg, spec.Env, repo.SensitiveVariables())
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +377,7 @@ func buildRunner(ctx context.Context, cfg *config.Config, spec *guard.RunSpec, f
 // runBaseEnv returns the inherited environment without TF_VAR_* and with the
 // TF_VAR_* of the secret payload. A configuration without a store keeps the
 // inherited environment minus every TF_VAR_*.
-func runBaseEnv(ctx context.Context, cfg *config.Config, env string) ([]string, error) {
+func runBaseEnv(ctx context.Context, cfg *config.Config, env string, sensitive []string) ([]string, error) {
 	if cfg.Secrets.Kind == vault.KindNone || cfg.Secrets.Kind == "" {
 		return vault.BaseEnv(os.Environ()), nil
 	}
@@ -380,7 +385,7 @@ func runBaseEnv(ctx context.Context, cfg *config.Config, env string) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	loader := vault.Loader{Store: store, Env: env}
+	loader := vault.Loader{Store: store, Env: env, Sensitive: sensitive}
 	childEnv, err := loader.ChildEnv(ctx, os.Environ())
 	if err != nil {
 		return nil, loaderError(store, env, err)

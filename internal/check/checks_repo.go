@@ -94,7 +94,8 @@ func checkRepoLockfile(_ context.Context, env *Env, check Check) *Finding {
 	return failure(check, ".terraform.lock.hcl", observed, "provider hashes from registry.opentofu.org")
 }
 
-// checkRepoGitignore requires the three state/plan/tfvars patterns.
+// checkRepoGitignore requires the three state/plan/tfvars patterns, literally
+// or scoped to the configured tf_dir.
 func checkRepoGitignore(_ context.Context, env *Env, check Check) *Finding {
 	if env.Repo == nil {
 		return nil
@@ -102,7 +103,7 @@ func checkRepoGitignore(_ context.Context, env *Env, check Check) *Finding {
 	required := []string{"*.tfstate", "*.tfplan", "*.auto.tfvars"}
 	var missing []string
 	for _, pattern := range required {
-		if !slices.Contains(env.Repo.Gitignore, pattern) {
+		if !gitignoreCovers(env.Repo.Gitignore, env.Cfg.Repo.TFDir, pattern) {
 			missing = append(missing, pattern)
 		}
 	}
@@ -111,6 +112,15 @@ func checkRepoGitignore(_ context.Context, env *Env, check Check) *Finding {
 	}
 	return failure(check, ".gitignore", "missing patterns: "+strings.Join(missing, ", "),
 		"ignores "+strings.Join(required, ", "))
+}
+
+// gitignoreCovers reports whether the patterns include the required pattern
+// literally or scoped to tfDir.
+func gitignoreCovers(patterns []string, tfDir, pattern string) bool {
+	if slices.Contains(patterns, pattern) {
+		return true
+	}
+	return slices.Contains(patterns, filepath.ToSlash(filepath.Join(tfDir, pattern)))
 }
 
 // repoTfvarsIssue is one env whose tfvars file is missing or mismatched.

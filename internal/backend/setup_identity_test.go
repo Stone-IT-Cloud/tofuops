@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi"
 	"github.com/Stone-IT-Cloud/tofuops/internal/awsapi/fakes"
@@ -463,6 +464,99 @@ func TestSetupReusesAnExistingOIDCProvider(t *testing.T) {
 		t.Errorf("IAM calls = %v, want ListOpenIDConnectProviders and GetOpenIDConnectProvider", f.iam.Calls)
 	}
 	f.assertFreshIdentity(t, cfg)
+}
+
+// captureKMSPolicySleep replaces the retry sleep with a recorder and returns the
+// observed delays.
+func captureKMSPolicySleep(t *testing.T) *[]time.Duration {
+	t.Helper()
+	previous := kmsPolicySleep
+	t.Cleanup(func() { kmsPolicySleep = previous })
+	delays := []time.Duration{}
+	kmsPolicySleep = func(_ context.Context, delay time.Duration) error {
+		delays = append(delays, delay)
+		return nil
+	}
+	return &delays
+}
+
+// countMethodCalls counts the recorded calls of one port method.
+func countMethodCalls(calls []string, method string) int {
+	count := 0
+	for _, call := range calls {
+		if call == method || strings.HasPrefix(call, method+" ") {
+			count++
+		}
+	}
+	return count
+}
+
+func TestSetupRetriesKMSKeyPolicyOnPrincipalPropagation(t *testing.T) {
+	cfg := identityConfig(t, "")
+	f := newIdentityFixture()
+	f.kms.SetTransientError("PutKeyPolicy", awsapi.ErrPrincipalPropagation, 2)
+	delays := captureKMSPolicySleep(t)
+
+	actions, err := f.run(t, cfg, Options{Env: "dev"})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := actionNamed(t, actions, "kms:dev").Action; got != ActionCreated {
+		t.Errorf("kms:dev = %q, want %q", got, ActionCreated)
+	}
+	if got := countMethodCalls(f.kms.Calls, "PutKeyPolicy"); got != 3 {
+		t.Errorf("PutKeyPolicy calls = %d, want 3 after two transient failures", got)
+	}
+	wantDelays := []time.Duration{kmsPolicyBaseDelay, 2 * kmsPolicyBaseDelay}
+	if !slices.Equal(*delays, wantDelays) {
+		t.Errorf("retry delays = %v, want %v", *delays, wantDelays)
+	}
+	keyID, err := f.kms.GetAlias(context.Background(), cfg.KMSAliasARN("dev"))
+	if err != nil {
+		t.Fatalf("GetAlias: %v", err)
+	}
+	assertDesiredKeyPolicy(t, cfg, f, keyID)
+}
+
+func TestSetupDoesNotRetryOtherKMSKeyPolicyErrors(t *testing.T) {
+	cfg := identityConfig(t, "")
+	f := newIdentityFixture()
+	f.kms.SetError("PutKeyPolicy", awsapi.ErrAccessDenied)
+	delays := captureKMSPolicySleep(t)
+
+	actions, err := f.run(t, cfg, Options{Env: "dev"})
+
+	wantAWSError(t, err)
+	if got := actionNamed(t, actions, "kms:dev").Action; got != ActionFailed {
+		t.Errorf("kms:dev = %q, want %q", got, ActionFailed)
+	}
+	if got := countMethodCalls(f.kms.Calls, "PutKeyPolicy"); got != 1 {
+		t.Errorf("PutKeyPolicy calls = %d, want exactly 1 for a non-transient error", got)
+	}
+	if len(*delays) != 0 {
+		t.Errorf("retry delays = %v, want none for a non-transient error", *delays)
+	}
+}
+
+func TestSetupBoundsKMSKeyPolicyRetries(t *testing.T) {
+	cfg := identityConfig(t, "")
+	f := newIdentityFixture()
+	f.kms.SetTransientError("PutKeyPolicy", awsapi.ErrPrincipalPropagation, 100)
+	delays := captureKMSPolicySleep(t)
+
+	_, err := f.run(t, cfg, Options{Env: "dev"})
+
+	wantAWSError(t, err)
+	if got := countMethodCalls(f.kms.Calls, "PutKeyPolicy"); got != kmsPolicyMaxAttempts {
+		t.Errorf("PutKeyPolicy calls = %d, want bounded %d attempts", got, kmsPolicyMaxAttempts)
+	}
+	wantDelays := make([]time.Duration, 0, kmsPolicyMaxAttempts-1)
+	for attempt := 0; attempt < kmsPolicyMaxAttempts-1; attempt++ {
+		wantDelays = append(wantDelays, kmsPolicyBaseDelay<<attempt)
+	}
+	if !slices.Equal(*delays, wantDelays) {
+		t.Errorf("retry delays = %v, want exponential %v", *delays, wantDelays)
+	}
 }
 
 func TestSetupSkipsAnOIDCProviderForAnotherURLAndCreatesGitHub(t *testing.T) {

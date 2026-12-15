@@ -81,16 +81,24 @@ func checkSecretSensitiveKeys(ctx context.Context, env *Env, check Check) *Findi
 		"run `tofuops secrets add --env "+env.Env+" --replace --from-file payload.json`")
 }
 
-// missingNames returns the sorted values of required that names lacks.
+// missingNames returns the sorted values of required that names lacks,
+// comparing case-insensitively because a GitHub list upper-cases names.
 func missingNames(required, names []string) []string {
 	var missing []string
 	for _, name := range required {
-		if !slices.Contains(names, name) {
+		if !containsNameFold(names, name) {
 			missing = append(missing, name)
 		}
 	}
 	slices.Sort(missing)
 	return missing
+}
+
+// containsNameFold reports whether names holds want ignoring case.
+func containsNameFold(names []string, want string) bool {
+	return slices.ContainsFunc(names, func(name string) bool {
+		return strings.EqualFold(name, want)
+	})
 }
 
 // checkSecretPayload verifies stored payloads are JSON objects and that the
@@ -146,7 +154,7 @@ func checkGitHubStaleSecrets(ctx context.Context, env *Env, check Check) *Findin
 	declared := env.Repo.SensitiveVariables()
 	var stale []string
 	for _, name := range names {
-		if !slices.Contains(declared, name) {
+		if !containsNameFold(declared, name) {
 			stale = append(stale, name)
 		}
 	}

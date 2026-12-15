@@ -1,9 +1,12 @@
 package vault
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Stone-IT-Cloud/tofuops/internal/exitcode"
 )
 
 func TestParseJSONRejectsNonObjectInput(t *testing.T) {
@@ -114,6 +117,65 @@ func TestDiffReportsOnlyTheDesiredKeys(t *testing.T) {
 	}
 }
 
+func TestCanonicalizeKeysRewritesDeclaredNamesCaseInsensitively(t *testing.T) {
+	cases := []struct {
+		name     string
+		declared []string
+		payload  Payload
+		want     Payload
+	}{
+		{
+			name:     "lowercase declared",
+			declared: []string{"sentry_dsn", "grafana_url"},
+			payload:  Payload{"SENTRY_DSN": "v1", "GRAFANA_URL": "v2", "UNKNOWN": "v3"},
+			want:     Payload{"sentry_dsn": "v1", "grafana_url": "v2", "UNKNOWN": "v3"},
+		},
+		{
+			name:     "uppercase declared",
+			declared: []string{"SENTRY_DSN"},
+			payload:  Payload{"sentry_dsn": "v"},
+			want:     Payload{"SENTRY_DSN": "v"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := CanonicalizeKeys(tc.payload, tc.declared)
+			if err != nil {
+				t.Fatalf("CanonicalizeKeys: %v", err)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("CanonicalizeKeys = %v, want %v", got, tc.want)
+			}
+			for key, want := range tc.want {
+				if got[key] != want {
+					t.Errorf("CanonicalizeKeys[%s] = %q, want %q", key, got[key], want)
+				}
+			}
+		})
+	}
+}
+
+func TestCanonicalizeKeysRejectsCollidingKeysWithDifferentValues(t *testing.T) {
+	_, err := CanonicalizeKeys(Payload{"SENTRY_DSN": "value-one", "sentry_dsn": "value-two"}, []string{"sentry_dsn"})
+	if err == nil {
+		t.Fatal("CanonicalizeKeys accepted two keys mapping to sentry_dsn with different values")
+	}
+	var coded *exitcode.Error
+	if !errors.As(err, &coded) || coded.Code != exitcode.Usage {
+		t.Errorf("error = %v, want a usage error (exit 2)", err)
+	}
+	for _, forbidden := range []string{"value-one", "value-two"} {
+		if strings.Contains(err.Error(), forbidden) {
+			t.Errorf("error %q leaked a value", err)
+		}
+	}
+
+	got, err := CanonicalizeKeys(Payload{"SENTRY_DSN": "same", "sentry_dsn": "same"}, []string{"sentry_dsn"})
+	if err != nil || len(got) != 1 || got["sentry_dsn"] != "same" {
+		t.Errorf("CanonicalizeKeys with equal values = %v, %v; want one sentry_dsn key", got, err)
+	}
+}
+
 func TestValidateKeysReportsUnknownKeys(t *testing.T) {
 	payload := Payload{"SENTRY_DSN": "v", "GRAFANA_URL": "v"}
 
@@ -123,6 +185,9 @@ func TestValidateKeysReportsUnknownKeys(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "GRAFANA_URL") {
 		t.Errorf("err = %v, want it to name GRAFANA_URL", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "payload keys are the variable names as declared in variables.tf") {
+		t.Errorf("err = %v, want it to state the declared-name payload rule", err)
 	}
 
 	unknown, err = ValidateKeys(payload, []string{"SENTRY_DSN"}, true)

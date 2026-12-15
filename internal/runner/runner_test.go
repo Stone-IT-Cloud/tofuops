@@ -55,6 +55,9 @@ func defaultTofu(call recordedCall) ([]byte, []byte, int, error) {
 	case "version":
 		return []byte(`{"terraform_version":"1.14.2","platform":"darwin_arm64"}`), nil, 0, nil
 	case "workspace":
+		if envHas(call.env, "TF_WORKSPACE") {
+			return nil, []byte("The selected workspace is overridden using the TF_WORKSPACE environment variable"), 1, nil
+		}
 		return nil, nil, 0, nil
 	case "plan":
 		writeOutFile(call.args)
@@ -100,12 +103,36 @@ func wantContains(t *testing.T, text string, parts ...string) {
 	}
 }
 
+func testRunnerEnv() []string {
+	return []string{"PATH=/usr/bin", "TF_WORKSPACE=dev", "TF_IN_AUTOMATION=1", "TF_INPUT=0"}
+}
+
+func envHas(env []string, name string) bool {
+	for _, entry := range env {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && key == name {
+			return true
+		}
+	}
+	return false
+}
+
+// assertCallsEnv checks that every recorded call received want as its env.
+func assertCallsEnv(t *testing.T, calls []recordedCall, want []string) {
+	t.Helper()
+	for _, call := range calls {
+		if !slices.Equal(call.env, want) {
+			t.Errorf("%v env = %v, want %v", call.args, call.env, want)
+		}
+	}
+}
+
 func newTestRunner(fake *fakeExec) *Runner {
 	return &Runner{
 		TofuPath:   "tofu",
 		Exec:       fake,
 		Dir:        "/repo/tf",
-		Env:        []string{"TF_WORKSPACE=dev"},
+		Env:        testRunnerEnv(),
 		MinVersion: "1.13.0",
 	}
 }
@@ -125,7 +152,7 @@ func TestVersionRunsVersionJSONAndAcceptsANewEnoughTofu(t *testing.T) {
 	if !slices.Equal(fake.calls[0].args, []string{"version", "-json"}) {
 		t.Errorf("args = %v, want [version -json]", fake.calls[0].args)
 	}
-	if !slices.Equal(fake.calls[0].env, []string{"TF_WORKSPACE=dev"}) {
+	if !slices.Equal(fake.calls[0].env, testRunnerEnv()) {
 		t.Errorf("env = %v, want the runner environment", fake.calls[0].env)
 	}
 }
@@ -177,6 +204,10 @@ func TestWorkspaceSelectRunsSelectAndNeverCreatesTheWorkspace(t *testing.T) {
 	}
 	if !slices.Equal(fake.calls[0].args, []string{"workspace", "select", "dev"}) {
 		t.Errorf("args = %v, want [workspace select dev]", fake.calls[0].args)
+	}
+	wantEnv := []string{"PATH=/usr/bin", "TF_IN_AUTOMATION=1", "TF_INPUT=0"}
+	if !slices.Equal(fake.calls[0].env, wantEnv) {
+		t.Errorf("workspace env = %v, want %v without TF_WORKSPACE", fake.calls[0].env, wantEnv)
 	}
 	for _, call := range fake.calls {
 		if slices.Contains(call.args, "new") {
@@ -231,6 +262,7 @@ func TestPlanUsesTheGuardedArgvAndReturnsTheShowSummary(t *testing.T) {
 	if !slices.Equal(fake.calls[1].args, []string{"show", "-json", outPath}) {
 		t.Errorf("show args = %v, want [show -json %s]", fake.calls[1].args, outPath)
 	}
+	assertCallsEnv(t, fake.calls, testRunnerEnv())
 	info, statErr := os.Stat(filepath.Dir(outPath))
 	if statErr != nil {
 		t.Fatalf("plan directory: %v", statErr)
@@ -281,6 +313,9 @@ func TestApplyRunsTheSavedPlanWithoutAutoApproveOrVarFile(t *testing.T) {
 	want := []string{"apply", "-input=false", planPath}
 	if !slices.Equal(fake.calls[0].args, want) {
 		t.Errorf("apply args = %v, want %v", fake.calls[0].args, want)
+	}
+	if !slices.Equal(fake.calls[0].env, testRunnerEnv()) {
+		t.Errorf("apply env = %v, want the runner environment", fake.calls[0].env)
 	}
 	for _, arg := range fake.calls[0].args {
 		if strings.HasPrefix(arg, "-var-file") || strings.HasPrefix(arg, "-auto-approve") {
@@ -417,6 +452,9 @@ func TestPlanDriftUsesDetailedExitcodeWithoutAPlanFile(t *testing.T) {
 	}
 	if !slices.Equal(fake.calls[0].args, want) {
 		t.Errorf("plan args = %v, want %v", fake.calls[0].args, want)
+	}
+	if !slices.Equal(fake.calls[0].env, testRunnerEnv()) {
+		t.Errorf("plan drift env = %v, want the runner environment", fake.calls[0].env)
 	}
 	for _, arg := range fake.calls[0].args {
 		if strings.HasPrefix(arg, "-out") {

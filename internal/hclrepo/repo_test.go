@@ -170,6 +170,42 @@ func TestLoadReadsLockHostsAndGitignore(t *testing.T) {
 	}
 }
 
+func TestLoadReadsTheLockFileFromTFDir(t *testing.T) {
+	cases := []struct {
+		name  string
+		tfDir string
+	}{
+		{name: "root tf_dir", tfDir: "."},
+		{name: "subdirectory tf_dir", tfDir: "tf"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, filepath.Join(root, tc.tfDir, "main.tf"), "terraform {\n  required_version = \">= 1.13.0\"\n}\n")
+			writeTestFile(t, filepath.Join(root, tc.tfDir, ".terraform.lock.hcl"),
+				"provider \"registry.opentofu.org/hashicorp/aws\" {\n  version = \"5.100.0\"\n}\n")
+
+			repo, err := hclrepo.Load(root, tc.tfDir, "envs")
+			if err != nil {
+				t.Fatalf("Load(tf_dir %s): %v", tc.tfDir, err)
+			}
+			if !slices.Contains(repo.LockHosts, "registry.opentofu.org") {
+				t.Errorf("LockHosts = %v, want registry.opentofu.org from %s/.terraform.lock.hcl", repo.LockHosts, tc.tfDir)
+			}
+		})
+	}
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
 func TestLoadReportsSyntaxErrorsWithFileAndLine(t *testing.T) {
 	_, err := hclrepo.Load(fixture("broken"), "tf", "envs")
 

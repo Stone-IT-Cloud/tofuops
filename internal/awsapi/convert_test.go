@@ -61,6 +61,7 @@ func TestTranslateErrorMapsKnownCodesToSentinels(t *testing.T) {
 		{"iam entity already exists", &smithy.GenericAPIError{Code: "EntityAlreadyExists", Message: "already exists"}, ErrAlreadyExists},
 		{"kms not found", &smithy.GenericAPIError{Code: "NotFoundException", Message: "key does not exist"}, ErrNotFound},
 		{"kms already exists", &smithy.GenericAPIError{Code: "AlreadyExistsException", Message: "alias exists"}, ErrAlreadyExists},
+		{"kms malformed policy invalid principals", &smithy.GenericAPIError{Code: "MalformedPolicyDocumentException", Message: "Policy contains a statement with one or more invalid principals"}, ErrPrincipalPropagation},
 		{"dynamo conditional check", &smithy.GenericAPIError{Code: "ConditionalCheckFailedException", Message: "conflict"}, ErrConflict},
 		{"dynamo table in use", &smithy.GenericAPIError{Code: "ResourceInUseException", Message: "exists"}, ErrAlreadyExists},
 		{"ssm parameter not found", &smithy.GenericAPIError{Code: "ParameterNotFound", Message: "not found"}, ErrNotFound},
@@ -111,6 +112,19 @@ func TestTranslateErrorKeepsKMSInvalidStateMessage(t *testing.T) {
 	var apiErr smithy.APIError
 	if !errors.As(got, &apiErr) {
 		t.Errorf("KMSInvalidStateException must stay wrapped: %v", got)
+	}
+}
+
+func TestTranslateErrorKeepsOtherMalformedPolicyErrors(t *testing.T) {
+	got := translateError(&smithy.GenericAPIError{
+		Code:    "MalformedPolicyDocumentException",
+		Message: "Policy contains a statement with an invalid Sid",
+	})
+	if errors.Is(got, ErrPrincipalPropagation) {
+		t.Fatalf("translateError mapped an unrelated malformed policy to ErrPrincipalPropagation: %v", got)
+	}
+	if !strings.Contains(got.Error(), "invalid Sid") {
+		t.Errorf("error %q lost the KMS message", got)
 	}
 }
 

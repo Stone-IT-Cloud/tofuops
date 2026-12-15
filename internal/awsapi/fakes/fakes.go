@@ -96,6 +96,14 @@ func isMutating(method string) bool {
 type ErrorInjector struct {
 	// Errors holds the injected failure of each method.
 	Errors map[string]error
+	// Transients holds a failure that applies only to the next N calls.
+	Transients map[string]transientFailure
+}
+
+// transientFailure is a pending failure and how many calls still see it.
+type transientFailure struct {
+	err       error
+	remaining int
 }
 
 // SetError makes every later call to method fail with err, still recording the
@@ -111,8 +119,30 @@ func (e *ErrorInjector) SetError(method string, err error) {
 	e.Errors[method] = err
 }
 
+// SetTransientError makes the next calls calls to method fail with err. A nil
+// err or a non-positive count clears the injection.
+func (e *ErrorInjector) SetTransientError(method string, err error, calls int) {
+	if err == nil || calls <= 0 {
+		delete(e.Transients, method)
+		return
+	}
+	if e.Transients == nil {
+		e.Transients = map[string]transientFailure{}
+	}
+	e.Transients[method] = transientFailure{err: err, remaining: calls}
+}
+
 // injected returns the failure a test injected for a method, if any.
 func (e *ErrorInjector) injected(method string) error {
+	if failure, ok := e.Transients[method]; ok {
+		if failure.remaining <= 1 {
+			delete(e.Transients, method)
+		} else {
+			failure.remaining--
+			e.Transients[method] = failure
+		}
+		return failure.err
+	}
 	return e.Errors[method]
 }
 

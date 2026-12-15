@@ -181,11 +181,11 @@ var catalog = []Check{
 		"`required_version` not satisfiable by the running `tofu` version (e.g. `>= 1.15.8` against 1.13.x)",
 		"set `required_version` in `tf/providers.tf` to a range the running tofu satisfies", ScopeRepo, checkRepoRequiredVersion),
 	newCheck("REPO-003", SeverityWarn, "lockfile carries OpenTofu provider hashes",
-		"`.terraform.lock.hcl` lacks `registry.opentofu.org` provider hashes",
+		"`<tf_dir>/.terraform.lock.hcl` lacks `registry.opentofu.org` provider hashes",
 		"run `tofu providers lock` for the supported platforms", ScopeRepo, checkRepoLockfile),
 	newCheck("REPO-004", SeverityWarn, "gitignore covers state and plans",
-		"repo `.gitignore` does not cover `*.tfstate`, `*.tfplan`, `*.auto.tfvars`",
-		"add `*.tfstate`, `*.tfplan` and `*.auto.tfvars` to `.gitignore`", ScopeRepo, checkRepoGitignore),
+		"repo `.gitignore` does not cover `*.tfstate`, `*.tfplan`, `*.auto.tfvars` literally or scoped to `tf_dir`",
+		"add `*.tfstate`, `*.tfplan` and `*.auto.tfvars` to `.gitignore`, literally or prefixed with `<tf_dir>/`", ScopeRepo, checkRepoGitignore),
 	newCheck("REPO-005", SeverityFail, "env tfvars exists and matches the env",
 		"`envs/<env>.tfvars` missing, or `stack`/`env` attribute present and ≠ `<env>`",
 		"run `tofuops env scaffold --env <env>` or fix the `stack` value", ScopeRepo, checkRepoTfvars),
@@ -218,6 +218,7 @@ func RenderMarkdown() string {
 	var out strings.Builder
 	out.WriteString("# Check catalogue\n\n")
 	out.WriteString("This table lists every check `tofuops check` runs, its severity, the condition that fails it and the remediation to apply, so you can go from a finding ID to the next command.\n\n")
+	out.WriteString("The `SEC-*` checks (`SEC-001`, `SEC-002`, `SEC-004`, `SEC-005`) run only with `tofuops check --secrets`; without it they are skipped.\n\n")
 	out.WriteString("| ID | Severity | Condition | Remediation |\n")
 	out.WriteString("|----|----------|-----------|-------------|\n")
 	for _, check := range catalog {

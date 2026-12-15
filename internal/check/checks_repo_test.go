@@ -51,13 +51,59 @@ func TestREPO002RequiredVersionUnsatisfied(t *testing.T) {
 	assertCheckFail(t, "REPO-002", &fixture.env, SeverityFail)
 }
 
+// repoFixtureWithTFDir builds a check fixture whose configuration uses tfDir
+// and whose lock file lives in that directory.
+func repoFixtureWithTFDir(t *testing.T, tfDir, lockHost string) *checkFixture {
+	t.Helper()
+	withWritableAudit(t)
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, tfDir, "main.tf"), baseMainTF)
+	mustWrite(t, filepath.Join(root, tfDir, "variables.tf"), baseVariablesTF)
+	mustWrite(t, filepath.Join(root, tfDir, "envs", "dev.tfvars"), "stack = \"dev\"\n")
+	mustWrite(t, filepath.Join(root, ".gitignore"), "*.tfstate\n*.tfplan\n*.auto.tfvars\n")
+	if lockHost != "" {
+		mustWrite(t, filepath.Join(root, tfDir, ".terraform.lock.hcl"),
+			"provider \""+lockHost+"/hashicorp/aws\" {\n  version = \"5.100.0\"\n}\n")
+	}
+	cfg := loadCheckConfig(t, baseConfigDoc("repo:\n  tf_dir: \""+tfDir+"\"\n"))
+	repo, err := hclrepoLoad(root, cfg)
+	if err != nil {
+		t.Fatalf("load repo: %v", err)
+	}
+	ports := newFakePorts()
+	env := Env{Cfg: cfg, Ports: ports, Repo: repo, RepoRoot: root, Env: "dev", TofuVersion: testTofuVersion}
+	return &checkFixture{root: root, cfg: cfg, ports: ports, repo: repo, env: env}
+}
+
 func TestREPO003ProviderHashesMissing(t *testing.T) {
-	fixture := repoFixture(t, func(root string) {
-		mustWrite(t, filepath.Join(root, ".terraform.lock.hcl"),
-			"provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"5.100.0\"\n}\n")
-	})
+	fixture := repoFixtureWithTFDir(t, "tf", "registry.terraform.io")
 
 	assertCheckFail(t, "REPO-003", &fixture.env, SeverityWarn)
+}
+
+func TestREPO003AcceptsALockFileInTFDir(t *testing.T) {
+	for _, tfDir := range []string{".", "tf"} {
+		t.Run(tfDir, func(t *testing.T) {
+			fixture := repoFixtureWithTFDir(t, tfDir, "registry.opentofu.org")
+			assertCheckPass(t, "REPO-003", &fixture.env)
+		})
+	}
+}
+
+func TestREPO003WarnsWhenTheTFDirLockFileIsMissingOrHasOnlyTerraformHosts(t *testing.T) {
+	for _, tfDir := range []string{".", "tf"} {
+		t.Run(tfDir+"/missing", func(t *testing.T) {
+			fixture := repoFixtureWithTFDir(t, tfDir, "")
+			assertCheckFail(t, "REPO-003", &fixture.env, SeverityWarn)
+		})
+		t.Run(tfDir+"/terraform-only", func(t *testing.T) {
+			fixture := repoFixtureWithTFDir(t, tfDir, "registry.terraform.io")
+			finding := assertCheckFail(t, "REPO-003", &fixture.env, SeverityWarn)
+			if !contains(finding.Observed, "registry.terraform.io") {
+				t.Errorf("REPO-003 observed = %q, want the terraform host named", finding.Observed)
+			}
+		})
+	}
 }
 
 func TestREPO004GitignoreIncomplete(t *testing.T) {
@@ -69,6 +115,30 @@ func TestREPO004GitignoreIncomplete(t *testing.T) {
 	if !contains(finding.Observed, "*.tfplan") {
 		t.Errorf("REPO-004 observed = %q, want *.tfplan named", finding.Observed)
 	}
+}
+
+func TestREPO004AcceptsGitignorePatternsScopedToTFDir(t *testing.T) {
+	cases := []struct {
+		name     string
+		patterns string
+	}{
+		{name: "all scoped", patterns: "tf/*.tfstate\ntf/*.tfplan\ntf/*.auto.tfvars\n"},
+		{name: "mixed", patterns: "*.tfstate\n*.tfplan\ntf/*.auto.tfvars\ntf/*.auto.tfvars.json\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := repoFixture(t, func(root string) {
+				mustWrite(t, filepath.Join(root, ".gitignore"), tc.patterns)
+			})
+			assertCheckPass(t, "REPO-004", &fixture.env)
+		})
+	}
+}
+
+func TestREPO004AcceptsLiteralPatternsWhenTFDirIsRoot(t *testing.T) {
+	fixture := repoFixtureWithTFDir(t, ".", "registry.opentofu.org")
+
+	assertCheckPass(t, "REPO-004", &fixture.env)
 }
 
 func TestREPO005TfvarsMissingOrWrongStack(t *testing.T) {

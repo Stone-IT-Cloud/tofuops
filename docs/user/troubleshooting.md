@@ -100,3 +100,20 @@ The guard checks the state object of the environment with `HeadObject` before ru
 ## forbidden tofu arguments
 
 Only `-target=<address>` and `-refresh=false` are forwarded to `tofu plan`. `-auto-approve`, `-var-file`, `-var`, `-backend-config`, `-upgrade`, `-reconfigure` and `-migrate-state` exit 2 naming the flag, because each of them would let a run escape the environment and tfvars the guard resolved. `run apply` takes no tofu arguments at all.
+
+## check findings
+
+`tofuops check` prints one line per finding and exits 1 when any finding is `FAIL`. Fix the condition and re-run `tofuops check`; the catalogue in [checks.md](checks.md) lists every ID, severity and condition. The remediation commands per `FAIL` family are:
+
+- **AWS-001** — the credentials belong to another AWS account than `account_id`. Use credentials for the configured account (for example `aws sts assume-role` or switch `AWS_PROFILE`) and re-run `tofuops check`.
+- **BK-001, BK-002, BK-003, BK-004, BK-005, BK-006 and BK-007** — the state bucket is missing, in another region, unversioned, unencrypted, public, wrong ownership, missing the managed deny policy or missing a lifecycle rule. Run `tofuops setup` and re-run `tofuops check`.
+- **LK-001** — `lock.mode: dynamodb` conflicts with `use_lockfile = true`. Set `use_lockfile = false` in the backend block or set `lock.mode: s3` in `tofuops.yaml`, then run `tofuops setup`.
+- **LK-002** — the DynamoDB lock table is missing, not `ACTIVE`, or has PITR or deletion protection off. Run `tofuops setup`.
+- **LK-003** — a `.tflock` object is older than 30 minutes. Inspect it with `tofuops lock status --env <env>` and release it with `tofuops lock release --env <env> --confirm=<env>` after confirming no run is active.
+- **ST-001 and ST-002** — the state object of a configured env is missing or empty. Apply the stack or restore a non-empty version with `tofuops state restore --env <env> --version-id <id> --confirm=<env>`.
+- **KM-001, KM-002 and KM-003** — the env KMS key is missing, disabled or pending deletion, rotation is off, or the alias points at another key. Run `tofuops setup`; a key in `PendingDeletion` needs the scheduled deletion cancelled in KMS first.
+- **ID-001, ID-002, ID-003, ID-004 and ID-005** — the GitHub OIDC provider, plan role, deploy role, permissions boundary or managed inline policy differs from the desired document. Run `tofuops setup`.
+- **SEC-001** — the secret store is unreachable (credentials, permissions or the GitHub API). Fix the store access and run `tofuops setup` if the role policy is missing.
+- **SEC-002 and SEC-004** — a sensitive variable has no stored key, or the stored payload is not a JSON object. Rewrite the payload with `tofuops secrets add --env <env> --replace --from-file payload.json`.
+- **REPO-001, REPO-002, REPO-005 and REPO-006** — the backend block differs from `tofuops.yaml`, `required_version` is not satisfied by the installed `tofu`, or `envs/<env>.tfvars` is missing or declares another stack. Edit the backend block or `required_version`, run `tofuops env scaffold --env <env>`, and install OpenTofu matching `repo.min_tofu_version`.
+- **AUD-001** — the audit log path is not writable. Set `TOFUOPS_AUDIT_LOG` to a writable path or fix the directory permissions.

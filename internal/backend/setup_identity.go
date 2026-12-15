@@ -15,8 +15,10 @@ import (
 
 // Identity step constants.
 const (
+	// KMSPolicyName is the only key policy tofuops manages.
+	KMSPolicyName = "default"
 	// kmsPolicyName is the only key policy tofuops manages.
-	kmsPolicyName = "default"
+	kmsPolicyName = KMSPolicyName
 	// lockModeDynamoDB is the lock.mode that owns a DynamoDB lock table.
 	lockModeDynamoDB = "dynamodb"
 	// lockTableKeyName and lockTableKeyType describe the OpenTofu lock schema.
@@ -76,6 +78,11 @@ func roleARN(cfg *config.Config, roleName string) string {
 	return fmt.Sprintf("arn:aws:iam::%s:role/%s", cfg.AccountID, roleName)
 }
 
+// RoleARN returns the ARN IAM assigns to roleName in the configured account.
+func RoleARN(cfg *config.Config, roleName string) string {
+	return roleARN(cfg, roleName)
+}
+
 // policiesEqual compares two policy documents after NormalizePolicy. A
 // document that cannot be parsed never equals the desired one.
 func policiesEqual(current, desired string) bool {
@@ -109,6 +116,11 @@ func stepKMS(ctx context.Context, rec *Reconciler, cfg *config.Config, opts Opti
 // kmsDescription is the description of the environment state key.
 func kmsDescription(cfg *config.Config, env string) string {
 	return fmt.Sprintf("OpenTofu state encryption %s/%s", cfg.Project, env)
+}
+
+// KMSDescription returns the description of the environment state key.
+func KMSDescription(cfg *config.Config, env string) string {
+	return kmsDescription(cfg, env)
 }
 
 // kmsTags are the tags tofuops writes on a key it creates.

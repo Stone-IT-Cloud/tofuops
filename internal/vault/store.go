@@ -36,6 +36,9 @@ var (
 	ErrStoreNotFound = errors.New("vault: entry not found")
 	// ErrTokenMissing reports a GitHub store without GITHUB_TOKEN or GH_TOKEN.
 	ErrTokenMissing = errors.New("vault: GitHub token missing")
+	// ErrInvalidPayload reports a stored payload that is not a valid JSON object
+	// of strings.
+	ErrInvalidPayload = errors.New("vault: invalid payload")
 )
 
 // Store is the contract the three back ends implement. Read returns key-value

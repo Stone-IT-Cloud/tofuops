@@ -68,6 +68,43 @@ When reconciliation fails after it already created or updated something, `--json
 
 Every run that gets past the account check appends one audit record with `command: "setup"`, the bucket, the account, the region, the caller ARN, the result (`ok`, `drift` or `error`), the exit code and the duration.
 
+## check
+
+Audit the backend, the OpenTofu repository and the secret configuration read-only, so you can see every drift as a finding ID with its observed value, expected value and remediation.
+
+```bash
+tofuops check --config tofuops.yaml [--env <env>] [--repo <path>] [--secrets] [--json] [--list [--markdown]]
+```
+
+Flags:
+
+- `--config <path>` — path to `tofuops.yaml`; defaults to `<repo>/tofuops.yaml` when `--repo` is set, else `tofuops.yaml` in the working directory.
+- `--env <name>` — limit env-scoped checks to one configured environment; without it they iterate every configured env.
+- `--repo <path>` — path to the OpenTofu repository; enables the `REPO-*` checks. Without it those checks are replaced by the single INFO finding `REPO-000 repo checks skipped (no --repo)`.
+- `--secrets` — enable the `SEC-*` checks against the configured secret store; without it those checks are skipped.
+- `--json` — emit one JSON document instead of text.
+- `--list` — print the check catalogue and exit 0 without reading the configuration or building an AWS client.
+- `--markdown` — with `--list`, print the catalogue as the Markdown document shared with [checks.md](checks.md).
+
+Exit codes: 0 when no finding has severity `FAIL`; 1 when at least one finding is `FAIL` (`--json` still prints its one document); 2 when the configuration is invalid, the file is missing, or `--env` is not configured; 4 on an AWS, IO or network error that prevents the run. A port error that only affects one check becomes a `FAIL` finding carrying the error text in `observed`, not exit 4.
+
+`check` is strictly read-only: it issues no mutating AWS call, and every AWS port failure is reported as a finding instead of aborting the rest of the catalogue. The catalogue covers the AWS account and profile (`AWS-*`), the state bucket (`BK-*`), the lock mode and DynamoDB table (`LK-*`), the state object and its versions (`ST-*`), the KMS keys and aliases (`KM-*`), the GitHub OIDC provider and IAM roles (`ID-*`), secret stores and payload keys (`SEC-*`), the OpenTofu repository (`REPO-*`) and the audit log path (`AUD-001`). [checks.md](checks.md) is generated from `tofuops check --list --markdown` and lists every ID, severity, condition and remediation; the secret checks never print a payload value. Findings are sorted by ID and then resource.
+
+Text output groups findings by severity, one line per finding, followed by the summary line:
+
+```
+[FAIL] BK-002 s3://linia-tfstate-454334563305 — observed: versioning=Suspended expected: versioning=Enabled — fix: run `tofuops setup`
+[FAIL] KM-002 arn:aws:kms:us-east-1:454334563305:alias/linia-tfstate-dev — observed: rotation=disabled expected: rotation=enabled — fix: run `tofuops setup`
+[INFO] REPO-000 repo — observed: repo checks skipped (no --repo) expected: run with --repo <path> to enable the REPO-* checks — fix: pass --repo <path> to run the repository checks
+2 fail, 0 warn, 1 info
+```
+
+JSON output:
+
+```json
+{"schema_version":1,"project":"linia","account":"454334563305","region":"us-east-1","findings":[{"id":"BK-002","severity":"FAIL","resource":"s3://linia-tfstate-454334563305","observed":"versioning=Suspended","expected":"versioning=Enabled","remediation":"run `tofuops setup`"}],"summary":{"fail":1,"warn":0,"info":0}}
+```
+
 ## version
 
 Print the version, the commit and the build date of the binary you are running, so you can confirm which release you have before scripting it or reporting a problem.

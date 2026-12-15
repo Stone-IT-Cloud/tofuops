@@ -437,10 +437,12 @@ func TestShippedDocsHaveNoDraftMarkers(t *testing.T) {
 		{"docs", "user", "commands.md"},
 		{"docs", "user", "configuration.md"},
 		{"docs", "user", "checks.md"},
+		{"docs", "user", "import.md"},
 		{"docs", "user", "secrets.md"},
 		{"docs", "user", "security.md"},
 		{"docs", "user", "troubleshooting.md"},
 		{"docs", "developer", "architecture.md"},
+		{"docs", "developer", "importer-coverage.md"},
 		{"docs", "developer", "testing.md"},
 		{"docs", "developer", "releasing.md"},
 	}

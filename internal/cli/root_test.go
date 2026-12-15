@@ -70,7 +70,7 @@ func TestNoArgumentsExitsTwo(t *testing.T) {
 }
 
 func TestCommandsReturnsSortedNames(t *testing.T) {
-	want := []string{"check", "env", "lock", "run", "secrets", "setup", "state", "teardown", "version"}
+	want := []string{"check", "env", "import", "lock", "run", "secrets", "setup", "state", "teardown", "version"}
 
 	if got := Commands(); !slices.Equal(got, want) {
 		t.Errorf("Commands() = %v, want %v", got, want)

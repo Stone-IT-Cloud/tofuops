@@ -261,14 +261,23 @@ func TestPlanRolePolicySecretPermissionsPerKind(t *testing.T) {
 	}
 }
 
-func TestPlanRolePolicyFallsBackToAliasARNs(t *testing.T) {
+func TestPlanRolePolicyListsOnlyResolvedKeyARNs(t *testing.T) {
 	cfg := docConfig(t, "")
-	resources := policyResources(t, PlanRolePolicy(cfg, nil))
-	for _, env := range []string{"dev", "prod"} {
-		want := "arn:aws:kms:" + docRegion + ":" + docAccount + ":alias/linia-tfstate-" + env
-		if !slices.Contains(resources, want) {
-			t.Errorf("PlanRolePolicy resources = %v, want alias ARN %q", resources, want)
-		}
+	document := PlanRolePolicy(cfg, nil)
+	if strings.Contains(document, ":alias/") {
+		t.Errorf("PlanRolePolicy = %s, want no alias ARN: an IAM policy authorises KMS actions on key ARNs only", document)
+	}
+	if strings.Contains(document, "TofuopsPlanKMSDecrypt") {
+		t.Errorf("PlanRolePolicy = %s, want no KMS statement while every key ARN is unknown", document)
+	}
+	withKeys := PlanRolePolicy(cfg, []string{"", docKeyARN, docKeyARN})
+	resources := policyResources(t, withKeys)
+	want := []string{"arn:aws:s3:::" + "linia-tfstate-454334563305", "arn:aws:s3:::" + "linia-tfstate-454334563305/tofuops/*", docKeyARN}
+	if !slices.Equal(resources, want) {
+		t.Errorf("resources = %v, want %v", resources, want)
+	}
+	if got := strings.Count(withKeys, docKeyARN); got != 1 {
+		t.Errorf("key ARN appears %d times, want once", got)
 	}
 }
 

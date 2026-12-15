@@ -398,11 +398,7 @@ func buildRolePlans(rec *Reconciler, cfg *config.Config, opts Options) []rolePla
 	trustCfg.GitHub.OIDCProviderARN = rec.resolvedOIDC(cfg)
 	keyARNs := make([]string, 0, len(cfg.Envs()))
 	for _, env := range cfg.Envs() {
-		arn := rec.keyARN(env)
-		if arn == "" {
-			arn = cfg.KMSAliasResourceARN(env)
-		}
-		keyARNs = append(keyARNs, arn)
+		keyARNs = append(keyARNs, rec.resolvedKeyARN(cfg, env))
 	}
 	envs := scopeEnvs(cfg, opts.Env)
 	plans := make([]rolePlan, 0, len(envs)+1)
@@ -595,6 +591,30 @@ func (r *Reconciler) storeKey(env string, key resolvedKey) {
 }
 
 // keyARN returns the resolved key ARN of env, or an empty string.
+// resolvedKeyARN returns the key ARN of env: the one this run created or
+// repaired, or the one of the existing key its alias points at, read without
+// writing anything. An environment whose key does not exist yet yields an empty
+// string. The read only fills the plan role policy, so the policy lists key
+// ARNs (the only resource an IAM policy can authorise KMS actions on) for every
+// environment even on an --env run.
+func (r *Reconciler) resolvedKeyARN(cfg *config.Config, env string) string {
+	if arn := r.keyARN(env); arn != "" {
+		return arn
+	}
+	if r.KMS == nil {
+		return ""
+	}
+	keyID, err := r.KMS.GetAlias(context.Background(), cfg.KMSAliasARN(env))
+	if err != nil {
+		return ""
+	}
+	meta, err := r.KMS.DescribeKey(context.Background(), keyID)
+	if err != nil {
+		return ""
+	}
+	return meta.ARN
+}
+
 func (r *Reconciler) keyARN(env string) string {
 	if r.keys == nil {
 		return ""

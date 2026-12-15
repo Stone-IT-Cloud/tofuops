@@ -565,6 +565,39 @@ func TestSetupLimitsEnvScopedStepsToTheSelectedEnv(t *testing.T) {
 	}
 }
 
+func TestSetupWithEnvListsTheOtherEnvKeyARNInThePlanPolicy(t *testing.T) {
+	cfg := identityConfig(t, "")
+	f := newIdentityFixture()
+	if _, err := f.run(t, cfg, Options{}); err != nil {
+		t.Fatalf("first full run: %v", err)
+	}
+	f.reset()
+
+	actions, err := f.run(t, cfg, Options{Env: "dev"})
+
+	if err != nil {
+		t.Fatalf("Run --env dev: %v", err)
+	}
+	document, err := f.iam.GetRolePolicy(context.Background(), cfg.PlanRoleName(), cfg.PlanPolicyName())
+	if err != nil {
+		t.Fatalf("GetRolePolicy: %v", err)
+	}
+	if strings.Contains(document, ":alias/") {
+		t.Errorf("plan inline policy = %s, want key ARNs only", document)
+	}
+	for _, env := range []string{"dev", "prod"} {
+		if !strings.Contains(document, f.keyARNOf(t, cfg, env)) {
+			t.Errorf("plan inline policy = %s, want the %s key ARN", document, env)
+		}
+	}
+	if got := actionNamed(t, actions, "inline:plan").Action; got != ActionUnchanged {
+		t.Errorf("inline:plan = %q, want %q: reading the other env key must not rewrite the policy", got, ActionUnchanged)
+	}
+	if writes := f.identityMutating(); len(writes) != 0 {
+		t.Errorf("a converged --env run wrote %v, want nothing", writes)
+	}
+}
+
 func TestSetupRefusesDynamoLockWithUseLockfile(t *testing.T) {
 	cfg := identityConfig(t, "lock:\n  mode: dynamodb\n  dynamodb_table: linia-locks\n")
 	repo := writeLockRepo(t, true)

@@ -105,21 +105,19 @@ func DeployTrust(cfg *config.Config, env string) string {
 	}}})
 }
 
-// keyResources returns the KMS key ARNs a role policy may use: the provided
-// ARNs when known, else the alias ARNs of every configured environment.
-func keyResources(cfg *config.Config, keyARNs []string) []string {
+// keyResources returns the distinct KMS key ARNs of the configured
+// environments that are known at this point. IAM policies only authorise KMS
+// actions on key ARNs: an alias ARN there authorises nothing, so an
+// environment whose key ARN is still unknown is left out instead of being
+// listed under its alias.
+func keyResources(keyARNs []string) []string {
 	resources := make([]string, 0, len(keyARNs))
 	for _, arn := range keyARNs {
-		if arn != "" {
+		if arn != "" && !slices.Contains(resources, arn) {
 			resources = append(resources, arn)
 		}
 	}
-	if len(resources) > 0 {
-		return resources
-	}
-	for _, env := range cfg.Envs() {
-		resources = append(resources, cfg.KMSAliasResourceARN(env))
-	}
+	sort.Strings(resources)
 	return resources
 }
 
@@ -134,12 +132,14 @@ func PlanRolePolicy(cfg *config.Config, keyARNs []string) string {
 			Action:   []string{"s3:GetObject", "s3:ListBucket"},
 			Resource: []string{bucket, bucket + "/" + cfg.State.Prefix + "/*"},
 		},
-		{
+	}
+	if keys := keyResources(keyARNs); len(keys) > 0 {
+		statements = append(statements, iamStatement{
 			Sid:      "TofuopsPlanKMSDecrypt",
 			Effect:   effectAllow,
 			Action:   []string{actionKMSDecrypt, actionKMSDescribeKey},
-			Resource: keyResources(cfg, keyARNs),
-		},
+			Resource: keys,
+		})
 	}
 	statements = appendSecretReadStatements(statements, cfg, cfg.Envs(), "TofuopsPlanSecretsRead")
 	return marshalIAM(iamDocument{Version: policyVersion, Statement: statements})

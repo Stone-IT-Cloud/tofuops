@@ -198,6 +198,28 @@ func TestFakeBucketPutObjectIfNoneMatchFailsWhenPresent(t *testing.T) {
 	}
 }
 
+func TestFakeBucketPutObjectIfMatchReplacesOnlyTheReadETag(t *testing.T) {
+	fake := newVersionedBucket(t)
+	ctx := context.Background()
+	first, err := fake.PutObject(ctx, testBucket, "tfstate/prod.tfstate", []byte("first"), awsapi.PutOptions{})
+	if err != nil {
+		t.Fatalf("PutObject first: %v", err)
+	}
+
+	if _, err := fake.PutObject(ctx, testBucket, "tfstate/prod.tfstate", []byte("second"),
+		awsapi.PutOptions{IfMatch: first.ETag}); err != nil {
+		t.Fatalf("PutObject with the current ETag: %v", err)
+	}
+	if _, err := fake.PutObject(ctx, testBucket, "tfstate/prod.tfstate", []byte("third"),
+		awsapi.PutOptions{IfMatch: first.ETag}); !errors.Is(err, awsapi.ErrPreconditionFailed) {
+		t.Fatalf("PutObject with a stale ETag = %v, want ErrPreconditionFailed", err)
+	}
+	if _, err := fake.PutObject(ctx, testBucket, "tfstate/missing.tfstate", []byte("body"),
+		awsapi.PutOptions{IfMatch: first.ETag}); !errors.Is(err, awsapi.ErrPreconditionFailed) {
+		t.Fatalf("PutObject with IfMatch on a missing key = %v, want ErrPreconditionFailed", err)
+	}
+}
+
 func TestFakeBucketListObjectVersionsReturnsEveryVersion(t *testing.T) {
 	fake := newVersionedBucket(t)
 	ctx := context.Background()

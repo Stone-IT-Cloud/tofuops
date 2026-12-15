@@ -37,10 +37,10 @@ type lockDocument struct {
 // Acquire takes the setup lock object of the bucket named name for holder. It
 // returns the function that releases the lock, or a usage error (exit 2) naming
 // the holder, its since timestamp and the age when another run holds a lock
-// younger than 15 minutes. A stale lock is replaced conditionally on the version
-// it was read from, retrying the age check once when that write loses a race.
+// younger than 15 minutes. A stale lock is replaced conditionally on the ETag it
+// was read from, retrying the age check once when that write loses a race.
 func Acquire(ctx context.Context, bucket awsapi.BucketAPI, name, holder string) (func() error, error) {
-	meta, err := putLock(ctx, bucket, name, holder, "")
+	meta, err := putLock(ctx, bucket, name, holder, awsapi.PutOptions{IfNoneMatch: "*"})
 	if err == nil {
 		return releaseLock(ctx, bucket, name, meta.VersionID), nil
 	}
@@ -80,28 +80,21 @@ func replaceStaleLock(ctx context.Context, bucket awsapi.BucketAPI, name, holder
 }
 
 // replaceIfStale refuses a fresh lock and replaces a stale one, conditional on
-// the version it read. A lock that disappeared in between is taken afresh.
+// the ETag it read: a writer that lost the race fails with
+// ErrPreconditionFailed instead of replacing a lock another run just took. A
+// lock that disappeared in between is taken afresh.
 func replaceIfStale(ctx context.Context, bucket awsapi.BucketAPI, name, holder string) (awsapi.ObjectMeta, error) {
 	meta, body, err := bucket.GetObject(ctx, name, lockObjectKey, "")
 	if err != nil {
 		if errors.Is(err, awsapi.ErrNotFound) {
-			return putLock(ctx, bucket, name, holder, "")
+			return putLock(ctx, bucket, name, holder, awsapi.PutOptions{IfNoneMatch: "*"})
 		}
 		return awsapi.ObjectMeta{}, awsError("read the setup lock "+lockObjectKey+" in "+name, err)
 	}
 	if err := checkStale(name, body, time.Now()); err != nil {
 		return awsapi.ObjectMeta{}, err
 	}
-	if meta.VersionID == "" {
-		// A setup interrupted before versioning was enabled leaves a lock with
-		// no version to replace, so the create-only write would fail forever:
-		// remove the lock object first, then take it afresh.
-		if err := bucket.DeleteObject(ctx, name, lockObjectKey, ""); err != nil && !errors.Is(err, awsapi.ErrNotFound) {
-			return awsapi.ObjectMeta{}, awsError("remove the unversioned stale setup lock "+lockObjectKey+" in "+name, err)
-		}
-		return putLock(ctx, bucket, name, holder, "")
-	}
-	return putLock(ctx, bucket, name, holder, meta.VersionID)
+	return putLock(ctx, bucket, name, holder, awsapi.PutOptions{IfMatch: meta.ETag})
 }
 
 // checkStale returns the refusal of a fresh lock: an exit-2 error naming the
@@ -124,11 +117,12 @@ func checkStale(name string, body []byte, now time.Time) error {
 		lockObjectKey, name, document.Holder, document.Since, age.Round(time.Second), lockStaleAfter)
 }
 
-// putLock writes the lock document. An empty versionID writes only when the
-// object does not exist (IfNoneMatch "*"), which is what makes the first Acquire
-// exclusive; a versionID replaces that version. The returned metadata carries
-// the version this run wrote, so release deletes exactly that version.
-func putLock(ctx context.Context, bucket awsapi.BucketAPI, name, holder, versionID string) (awsapi.ObjectMeta, error) {
+// putLock writes the lock document under the given condition: an empty
+// condition writes unconditionally. Acquire writes with IfNoneMatch "*", which
+// is what makes the first acquire exclusive; a stale takeover writes with
+// IfMatch on the ETag it read. The returned metadata carries the version this
+// run wrote, so release deletes exactly that version.
+func putLock(ctx context.Context, bucket awsapi.BucketAPI, name, holder string, condition awsapi.PutOptions) (awsapi.ObjectMeta, error) {
 	document := lockDocument{
 		Holder:     holder,
 		Since:      time.Now().UTC().Format(time.RFC3339),
@@ -138,11 +132,8 @@ func putLock(ctx context.Context, bucket awsapi.BucketAPI, name, holder, version
 	if err != nil {
 		return awsapi.ObjectMeta{}, exitcode.AWSf("encode the setup lock document: %v", err)
 	}
-	opts := awsapi.PutOptions{ContentType: lockContentType, VersionID: versionID}
-	if versionID == "" {
-		opts.IfNoneMatch = "*"
-	}
-	meta, err := bucket.PutObject(ctx, name, lockObjectKey, body, opts)
+	condition.ContentType = lockContentType
+	meta, err := bucket.PutObject(ctx, name, lockObjectKey, body, condition)
 	if err != nil {
 		return awsapi.ObjectMeta{}, err
 	}

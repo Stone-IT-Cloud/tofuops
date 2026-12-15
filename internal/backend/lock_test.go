@@ -136,10 +136,9 @@ func TestAcquireTreatsAnUnreadableLockBodyAsStale(t *testing.T) {
 	}
 }
 
-func TestAcquireReplacesAStaleLockWithoutAVersionID(t *testing.T) {
+func TestAcquireReplacesAStaleLockWhoseReadHasNoVersionID(t *testing.T) {
 	bucket := &fakes.FakeBucket{}
 	bucket.SeedBucket(testBucket, testRegion)
-	bucket.SeedVersioning(testBucket, awsapi.VersioningUnset)
 	bucket.SeedObjectVersion(testBucket, lockObject,
 		awsapi.ObjectVersion{VersionID: ""}, lockBodyAt(testHolder, time.Now().UTC().Add(-20*time.Minute)))
 
@@ -153,8 +152,27 @@ func TestAcquireReplacesAStaleLockWithoutAVersionID(t *testing.T) {
 	} else if !strings.Contains(string(body), testHolder) {
 		t.Errorf("lock body = %s, want the new holder", body)
 	}
+	for _, call := range bucket.MutatingCalls() {
+		if call == "DeleteObject "+testBucket+"/"+lockObject {
+			t.Errorf("a stale takeover deleted the lock before releasing it: %v", bucket.MutatingCalls())
+		}
+	}
 	if err := release(); err != nil {
 		t.Fatalf("release: %v", err)
+	}
+}
+
+func TestAcquireDoesNotReplaceALockThatChangedAfterTheStaleRead(t *testing.T) {
+	bucket := lockFixture(t, time.Now().UTC().Add(-20*time.Minute))
+	bucket.SetError("PutObject", awsapi.ErrPreconditionFailed)
+
+	_, err := Acquire(context.Background(), bucket, testBucket, testHolder)
+
+	wantAWSError(t, err)
+	for _, call := range bucket.MutatingCalls() {
+		if call == "DeleteObject "+testBucket+"/"+lockObject {
+			t.Errorf("a lost replacement race deleted the lock: %v", bucket.MutatingCalls())
+		}
 	}
 }
 

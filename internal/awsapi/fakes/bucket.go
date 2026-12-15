@@ -412,7 +412,9 @@ func (f *FakeBucket) GetObject(ctx context.Context, bucket, key, versionID strin
 }
 
 // PutObject stores a new version and returns its metadata. IfNoneMatch fails
-// with ErrPreconditionFailed when the key already exists or its ETag matches.
+// with ErrPreconditionFailed when the key already exists or its ETag matches;
+// IfMatch fails with ErrPreconditionFailed when the key is missing or its ETag
+// differs from the one the caller read.
 func (f *FakeBucket) PutObject(ctx context.Context, bucket, key string, body []byte, opts awsapi.PutOptions) (awsapi.ObjectMeta, error) {
 	f.Record("PutObject", bucket, key)
 	if err := f.injected("PutObject"); err != nil {
@@ -427,6 +429,9 @@ func (f *FakeBucket) PutObject(ctx context.Context, bucket, key string, body []b
 		if opts.IfNoneMatch == "*" || opts.IfNoneMatch == current.version.ETag {
 			return awsapi.ObjectMeta{}, awsapi.ErrPreconditionFailed
 		}
+	}
+	if opts.IfMatch != "" && (currentErr != nil || current.version.ETag != opts.IfMatch) {
+		return awsapi.ObjectMeta{}, awsapi.ErrPreconditionFailed
 	}
 	copied := append([]byte(nil), body...)
 	object := stored.store(key, &fakeObject{

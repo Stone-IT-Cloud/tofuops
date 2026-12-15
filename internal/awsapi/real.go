@@ -356,6 +356,7 @@ func (b *RealBucket) PutObject(ctx context.Context, bucket, key string, body []b
 		Body:          bytes.NewReader(body),
 		ContentLength: aws.Int64(int64(len(body))),
 		IfNoneMatch:   optionalString(opts.IfNoneMatch),
+		IfMatch:       optionalString(opts.IfMatch),
 		ContentType:   optionalString(opts.ContentType),
 	})
 	if err != nil {

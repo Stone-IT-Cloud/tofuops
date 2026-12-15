@@ -34,7 +34,7 @@ A bucket name that is already taken globally — another account owns it — mak
 
 ## Concurrency lock
 
-Two `setup` runs against the same bucket must not interleave. Before reconciling, `setup` writes `tofuops/setup.lock` with `IfNoneMatch: "*"` and the document `{"holder":"<caller arn>","since":"<RFC3339>","ttl_seconds":900}`. When the object already exists, `setup` reads it and refuses with exit 2 naming the holder, its `since` timestamp and the age of the lock while the lock is younger than 15 minutes. A lock older than 15 minutes is stale: `setup` replaces it conditionally on the version it read and retries the age check once when another writer changes the object in between. `--dry-run` takes no lock and writes nothing at all.
+Two `setup` runs against the same bucket must not interleave. Before reconciling, `setup` writes `tofuops/setup.lock` with `IfNoneMatch: "*"` and the document `{"holder":"<caller arn>","since":"<RFC3339>","ttl_seconds":900}`. When the object already exists, `setup` reads it and refuses with exit 2 naming the holder, its `since` timestamp and the age of the lock while the lock is younger than 15 minutes. A lock older than 15 minutes is stale: `setup` replaces it with `IfMatch` on the ETag it read, so a writer that lost the race fails the precondition instead of replacing a lock another run just took, and retries the age check once when the object changed in between. A takeover never deletes the lock: the only delete is the release of the version the run itself wrote. `--dry-run` takes no lock and writes nothing at all.
 
 ## Audit record
 

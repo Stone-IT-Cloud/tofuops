@@ -86,6 +86,10 @@ type PutOptions struct {
 	// ErrPreconditionFailed when the key already exists, any other value fails
 	// when the current ETag differs.
 	IfNoneMatch string
+	// IfMatch makes the write conditional on the current ETag: the write fails
+	// with ErrPreconditionFailed when the key is missing or its ETag differs,
+	// which is how a caller replaces exactly the object it read.
+	IfMatch string
 	// VersionID is the version the caller believes it is replacing. S3 assigns
 	// versions on write and has no request field for it, so the real adapter
 	// carries it without sending it and the fakes ignore it.

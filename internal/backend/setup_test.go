@@ -47,16 +47,25 @@ github:
 	return cfg
 }
 
-// runSetup reconciles with the given fake bucket and a fake STS holding the
-// matching account.
+// setupFixtures keeps the identity fakes of each test bucket, so a repeated
+// run over the same bucket sees the resources the first run created.
+var setupFixtures = map[*fakes.FakeBucket]*identityFixture{}
+
+// runSetup reconciles with the given fake bucket and the identity fakes bound
+// to it.
 func runSetup(t *testing.T, cfg *config.Config, opts Options, bucket *fakes.FakeBucket) ([]Action, error) {
 	t.Helper()
-	sts := &fakes.FakeSTS{}
-	sts.SeedIdentity(awsapi.Identity{Account: testAccount, ARN: testHolder})
+	fixture := setupFixtures[bucket]
+	if fixture == nil {
+		fixture = newIdentityFixture()
+		fixture.bucket = bucket
+		fixture.ports.Bucket = bucket
+		setupFixtures[bucket] = fixture
+	}
 	if opts.Holder == "" {
 		opts.Holder = testHolder
 	}
-	return Run(context.Background(), cfg, opts, Ports{STS: sts, Bucket: bucket})
+	return Run(context.Background(), cfg, opts, fixture.ports)
 }
 
 // actionIDs returns the recorded step IDs in order.
@@ -111,16 +120,18 @@ func TestSetupCreatesEveryBucketStepInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	wantIDs := []string{"bucket", "versioning", "encryption", "public-access-block", "ownership", "bucket-policy", "lifecycle", "tags"}
+	wantIDs := identityActionIDs("dev")
 	if got := actionIDs(actions); !slices.Equal(got, wantIDs) {
 		t.Fatalf("step order = %v, want %v", got, wantIDs)
 	}
-	for _, action := range actions {
+	for index, action := range actions {
 		if action.Action != ActionCreated {
 			t.Errorf("step %s = %q, want %q", action.ID, action.Action, ActionCreated)
 		}
-		if want := "s3://" + testBucket; action.Resource != want {
-			t.Errorf("step %s resource = %q, want %q", action.ID, action.Resource, want)
+		if index < 8 {
+			if want := "s3://" + testBucket; action.Resource != want {
+				t.Errorf("step %s resource = %q, want %q", action.ID, action.Resource, want)
+			}
 		}
 	}
 	if got := countCalls(bucket, "DeleteObject "+testBucket+"/"+lockObject); got != 1 {
@@ -311,7 +322,7 @@ func TestSetupDryRunReportsWouldCreateAndWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dry-run: %v", err)
 	}
-	if len(actions) != 8 {
+	if len(actions) != len(identityActionIDs("dev")) {
 		t.Fatalf("actions = %v, want every step", actionIDs(actions))
 	}
 	for _, action := range actions {

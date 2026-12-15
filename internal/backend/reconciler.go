@@ -49,6 +49,9 @@ type Action struct {
 type Ports struct {
 	STS    awsapi.STSAPI
 	Bucket awsapi.BucketAPI
+	KMS    awsapi.KMSAPI
+	IAM    awsapi.IAMAPI
+	Dynamo awsapi.DynamoAPI
 }
 
 // Reconciler runs the steps of one setup run and records what each one did.
@@ -58,6 +61,11 @@ type Reconciler struct {
 	DryRun bool
 	// Actions is the report of the steps that ran, in step order.
 	Actions []Action
+
+	// oidcARN is the resolved GitHub OIDC provider ARN of this run.
+	oidcARN string
+	// keys holds the resolved key ID and ARN of each reconciled environment.
+	keys map[string]resolvedKey
 }
 
 // Change describes how the current AWS state of one step relates to the desired

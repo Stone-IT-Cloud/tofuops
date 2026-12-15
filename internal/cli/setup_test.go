@@ -27,10 +27,16 @@ const (
 type fakeSetupClients struct {
 	sts    *fakes.FakeSTS
 	bucket *fakes.FakeBucket
+	kms    *fakes.FakeKMS
+	iam    *fakes.FakeIAM
+	dynamo *fakes.FakeDynamo
 }
 
 func (f fakeSetupClients) STS() awsapi.STSAPI       { return f.sts }
 func (f fakeSetupClients) Bucket() awsapi.BucketAPI { return f.bucket }
+func (f fakeSetupClients) KMS() awsapi.KMSAPI       { return f.kms }
+func (f fakeSetupClients) IAM() awsapi.IAMAPI       { return f.iam }
+func (f fakeSetupClients) Dynamo() awsapi.DynamoAPI { return f.dynamo }
 
 func withFakeSetupClients(t *testing.T, clients fakeSetupClients) {
 	t.Helper()
@@ -66,20 +72,73 @@ github:
 func setupFakes() fakeSetupClients {
 	sts := &fakes.FakeSTS{}
 	sts.SeedIdentity(awsapi.Identity{Account: setupAccount, ARN: setupHolder})
-	return fakeSetupClients{sts: sts, bucket: &fakes.FakeBucket{}}
+	return fakeSetupClients{
+		sts:    sts,
+		bucket: &fakes.FakeBucket{},
+		kms:    &fakes.FakeKMS{Account: setupAccount, Region: setupRegion},
+		iam:    &fakes.FakeIAM{Account: setupAccount},
+		dynamo: &fakes.FakeDynamo{Account: setupAccount, Region: setupRegion},
+	}
 }
 
 // setupSinceNow returns the timestamp a lock taken right now carries.
 func setupSinceNow() string { return time.Now().UTC().Format(time.RFC3339) }
 
-// setupLines is the text output of a run whose eight bucket steps all report
-// action.
-func setupLines(action string) string {
-	steps := []string{"bucket", "versioning", "encryption", "public-access-block", "ownership", "bucket-policy", "lifecycle", "tags"}
-	var out strings.Builder
-	for _, step := range steps {
-		out.WriteString(action + "  " + step + "  " + setupResource + "\n")
+// setupReportStep is one line of the text report: its id and resource.
+type setupReportStep struct {
+	id       string
+	resource string
+}
+
+// setupReportSteps is the action order of a fresh run over the dev environment.
+func setupReportSteps() []setupReportStep {
+	aliasARN := "arn:aws:kms:" + setupRegion + ":" + setupAccount + ":alias/linia-tfstate-dev"
+	oidcARN := "arn:aws:iam::" + setupAccount + ":oidc-provider/token.actions.githubusercontent.com"
+	planARN := "arn:aws:iam::" + setupAccount + ":role/linia-tofu-plan"
+	deployARN := "arn:aws:iam::" + setupAccount + ":role/linia-tofu-deploy-dev"
+	steps := []setupReportStep{
+		{"bucket", setupResource},
+		{"versioning", setupResource},
+		{"encryption", setupResource},
+		{"public-access-block", setupResource},
+		{"ownership", setupResource},
+		{"bucket-policy", setupResource},
+		{"lifecycle", setupResource},
+		{"tags", setupResource},
+		{"kms:dev", aliasARN},
+		{"kms-alias:dev", "alias/linia-tfstate-dev"},
+		{"oidc", oidcARN},
+		{"role:plan", planARN},
+		{"inline:plan", planARN},
+		{"attach:plan", planARN},
+		{"role:deploy:dev", deployARN},
+		{"inline:deploy:dev", deployARN},
+		{"attach:deploy:dev", deployARN},
 	}
+	return steps
+}
+
+// setupLines is the text output of a run whose steps all report action.
+func setupLines(action string) string {
+	var out strings.Builder
+	for _, step := range setupReportSteps() {
+		out.WriteString(action + "  " + step.id + "  " + step.resource + "\n")
+	}
+	return out.String()
+}
+
+// expectedSetupJSON renders the --json document of a fresh run whose every
+// action is action.
+func expectedSetupJSON(action string) string {
+	var out strings.Builder
+	out.WriteString(`{"schema_version":1,"ok":true,"dry_run":false,"account":"` + setupAccount + `","region":"` + setupRegion + `","actions":[`)
+	for index, step := range setupReportSteps() {
+		if index > 0 {
+			out.WriteString(",")
+		}
+		out.WriteString(`{"id":"` + step.id + `","resource":"` + step.resource + `","action":"` + action + `"}`)
+	}
+	out.WriteString("]}\n")
 	return out.String()
 }
 
@@ -109,7 +168,7 @@ func TestSetupCreatesTheBucketAndPrintsEveryStep(t *testing.T) {
 	if stderr != "" {
 		t.Errorf("stderr = %q, want empty", stderr)
 	}
-	want := setupLines("created") + "8 created, 0 updated, 0 unchanged\n"
+	want := setupLines("created") + "17 created, 0 updated, 0 unchanged\n"
 	if stdout != want {
 		t.Errorf("stdout = %q\nwant %q", stdout, want)
 	}
@@ -150,7 +209,7 @@ func TestSetupSecondRunIsANoOp(t *testing.T) {
 	if code != exitcode.OK {
 		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	want := setupLines("unchanged") + "0 created, 0 updated, 8 unchanged\nnothing to do\n"
+	want := setupLines("unchanged") + "0 created, 0 updated, 17 unchanged\nnothing to do\n"
 	if stdout != want {
 		t.Errorf("stdout = %q\nwant %q", stdout, want)
 	}
@@ -171,15 +230,7 @@ func TestSetupJSONDocument(t *testing.T) {
 	if code != exitcode.OK {
 		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	want := `{"schema_version":1,"ok":true,"dry_run":false,"account":"454334563305","region":"us-east-1","actions":[` +
-		`{"id":"bucket","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
-		`{"id":"versioning","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
-		`{"id":"encryption","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
-		`{"id":"public-access-block","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
-		`{"id":"ownership","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
-		`{"id":"bucket-policy","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
-		`{"id":"lifecycle","resource":"s3://linia-tfstate-454334563305","action":"created"},` +
-		`{"id":"tags","resource":"s3://linia-tfstate-454334563305","action":"created"}]}` + "\n"
+	want := expectedSetupJSON("created")
 	if stdout != want {
 		t.Errorf("stdout = %q\nwant %q", stdout, want)
 	}
@@ -198,7 +249,7 @@ func TestSetupDryRunWithDriftExitsThree(t *testing.T) {
 	if !strings.HasPrefix(stdout, `{"schema_version":1,"ok":true,"dry_run":true,"account":"454334563305","region":"us-east-1","actions":[`) {
 		t.Errorf("stdout = %q, want the dry-run document", stdout)
 	}
-	if strings.Count(stdout, `"action":"would-create"`) != 8 {
+	if strings.Count(stdout, `"action":"would-create"`) != 17 {
 		t.Errorf("stdout = %q, want every step reported as would-create", stdout)
 	}
 	if writes := clients.bucket.MutatingCalls(); len(writes) != 0 {
@@ -223,7 +274,7 @@ func TestSetupDryRunOnAConvergedBucketExitsZero(t *testing.T) {
 	if code != exitcode.OK {
 		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
 	}
-	if !strings.HasSuffix(stdout, "0 created, 0 updated, 8 unchanged\nnothing to do\n") {
+	if !strings.HasSuffix(stdout, "0 created, 0 updated, 17 unchanged\nnothing to do\n") {
 		t.Errorf("stdout = %q, want the no-op summary", stdout)
 	}
 }
@@ -398,6 +449,108 @@ func TestSetupKMSWithAMalformedTfvarsRecordsTheFailure(t *testing.T) {
 	}
 	if records[0].Command != "setup" || records[0].ExitCode != code || records[0].Result != "error" {
 		t.Errorf("audit record = %+v, want command setup, result error and exit %d", records[0], code)
+	}
+}
+
+func TestSetupRefusesDynamoLockWithUseLockfileBeforeAnyCall(t *testing.T) {
+	root := t.TempDir()
+	document := `schema_version: 1
+project: linia
+account_id: "` + setupAccount + `"
+region: ` + setupRegion + `
+state:
+  prefix: tofuops
+envs: [dev]
+lock:
+  mode: dynamodb
+  dynamodb_table: linia-locks
+github:
+  org: Stone-IT-Cloud
+  repo: linia
+`
+	configPath := filepath.Join(root, "tofuops.yaml")
+	mustWrite(t, configPath, document)
+	mustWrite(t, filepath.Join(root, "tf", "state.tf"), `terraform {
+  backend "s3" {
+    bucket = "linia-tfstate-454334563305"
+    key    = "terraform.tfstate"
+    region = "us-east-1"
+    use_lockfile = true
+  }
+}
+`)
+	t.Setenv(audit.EnvAuditLog, filepath.Join(t.TempDir(), "audit.jsonl"))
+	clients := setupFakes()
+	called := false
+	previous := newSetupClients
+	newSetupClients = func(context.Context, string) (setupClients, error) {
+		called = true
+		return clients, nil
+	}
+	t.Cleanup(func() { newSetupClients = previous })
+
+	code, stdout, stderr := runCLI(t, "setup", "--config", configPath, "--repo", root)
+
+	if code != exitcode.Usage {
+		t.Fatalf("exit = %d, want %d", code, exitcode.Usage)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	for _, want := range []string{"lock.mode", "dynamodb", "use_lockfile", "state.tf"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want %q named", stderr, want)
+		}
+	}
+	if called {
+		t.Error("newSetupClients was called, want the conflict rule to stop before any AWS client")
+	}
+	if len(clients.sts.Calls) != 0 || len(clients.dynamo.Calls) != 0 {
+		t.Errorf("AWS calls = %v / %v, want none", clients.sts.Calls, clients.dynamo.Calls)
+	}
+}
+
+func TestSetupReportsTheDynamoLockTableAction(t *testing.T) {
+	root := t.TempDir()
+	document := `schema_version: 1
+project: linia
+account_id: "` + setupAccount + `"
+region: ` + setupRegion + `
+state:
+  prefix: tofuops
+envs: [dev]
+lock:
+  mode: dynamodb
+  dynamodb_table: linia-locks
+github:
+  org: Stone-IT-Cloud
+  repo: linia
+`
+	configPath := filepath.Join(root, "tofuops.yaml")
+	mustWrite(t, configPath, document)
+	mustWrite(t, filepath.Join(root, "tf", "state.tf"), `terraform {
+  backend "s3" {
+    bucket = "linia-tfstate-454334563305"
+    key    = "terraform.tfstate"
+    region = "us-east-1"
+  }
+}
+`)
+	t.Setenv(audit.EnvAuditLog, filepath.Join(t.TempDir(), "audit.jsonl"))
+	clients := setupFakes()
+	withFakeSetupClients(t, clients)
+
+	code, stdout, stderr := runCLI(t, "setup", "--config", configPath, "--repo", root, "--json")
+
+	if code != exitcode.OK {
+		t.Fatalf("exit = %d, want 0 (stderr: %s)", code, stderr)
+	}
+	wantAction := `{"id":"dynamodb","resource":"arn:aws:dynamodb:` + setupRegion + `:` + setupAccount + `:table/linia-locks","action":"created"}`
+	if !strings.Contains(stdout, wantAction) {
+		t.Errorf("stdout = %q, want %q", stdout, wantAction)
+	}
+	if !slices.Contains(clients.dynamo.MutatingCalls(), "CreateTable linia-locks") {
+		t.Errorf("DynamoDB writes = %v, want CreateTable", clients.dynamo.MutatingCalls())
 	}
 }
 

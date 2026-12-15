@@ -25,7 +25,7 @@ sha256sum -c SHA256SUMS
 ```bash
 tofuops version          # tofuops <version> (commit <commit>, built <date>) — MIT License
 tofuops version --json   # {"schema_version":1,"version":"...","commit":"...","date":"...","license":"MIT"}
-tofuops setup --config tofuops.yaml --dry-run   # report the actions the state bucket needs and write nothing
+tofuops setup --config tofuops.yaml --dry-run   # report the backend and identity actions and write nothing
 tofuops --help           # list the available commands
 ```
 

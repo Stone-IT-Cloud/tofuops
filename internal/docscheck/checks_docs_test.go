@@ -283,6 +283,8 @@ var releasingMarkers = []string{
 	"sha256sum -c SHA256SUMS",
 	"release:minor",
 	"release:major",
+	"major tag",
+	"v1.x.y",
 }
 
 // checkReleasingDoc requires the release flow and checksum verification.

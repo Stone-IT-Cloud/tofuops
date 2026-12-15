@@ -8,7 +8,7 @@ This guide explains how a merge to `main` becomes a tagged release with binaries
 
 1. Checks out `github.event.workflow_run.head_sha` with full history and tags. The run is bound to the commit whose CI passed, never to the moving tip of `main`, and it only runs for a successful `push` of this repository — a fork pull request that turns CI green never starts a release.
 2. Computes the next version with `scripts/next-release-version.sh`.
-3. Creates an annotated tag `vX.Y.Z` on that commit and pushes it with `scripts/publish-release-tag.sh`, which retries a rejected push and never reuses a tag that points at another commit.
+3. Creates an annotated tag `vX.Y.Z` on that commit and pushes it with `scripts/publish-release-tag.sh`, which retries a rejected push, never reuses a tag that points at another commit, and force-moves the moving major tag (`v0`, `v1`, …) of the GitHub Action to the same commit.
 4. Runs `goreleaser release --clean` (goreleaser v2) with `GITHUB_TOKEN`, which builds the artifacts and publishes the GitHub Release.
 
 Each commit gets its own concurrency group (`release-<head_sha>`), so a pending release for one merge is never replaced by the release of another merge. Before tagging, the workflow reads the existing tag with `git rev-parse -q --verify "refs/tags/$NEXT_VERSION^{commit}"`: a tag that already points at this commit is a no-op, and a tag that points at a different commit fails the run loudly instead of publishing the wrong code.
@@ -28,6 +28,15 @@ Only tags of the form `vX.Y.Z` are bump bases: a prerelease such as `v0.2.0-rc.1
 The labels are read from the pull request attached to the merge commit through the GitHub API (`commits/<sha>/pulls`); when no pull request, no label or the API call fails, the bump stays patch. When `HEAD` already carries a version tag the script asks GitHub whether that tag has a published release: when it does, the script reports `skip=true` and the tag step and goreleaser are skipped, so a repeated run for the same commit creates no duplicate tag or release; when a tag exists without a release (a publish step failed after tagging), the script reports that same version with `skip=false` so the artifacts are published on the retry.
 
 Conventional Commit prefixes are validated by the `commit-msg` hook and grouped in the release notes; `docs:` and `chore:` commits are left out of the notes.
+
+## Moving major tag for the GitHub Action
+
+The published composite action (`action.yml`, see [the usage guide](../user/github-action.md)) is versioned by the same pipeline: after the release tag `vX.Y.Z` is pushed, `scripts/publish-release-tag.sh` derives the major tag (`v0.3.5` moves `v0`, `v1.0.0` moves `v1`) and force-pushes that annotated tag to the released commit. Consumers therefore choose between two pins:
+
+- `Stone-IT-Cloud/tofuops@v1` follows the latest `v1.x.y` release of that major, because the pipeline moves the major tag on every stable release of the major;
+- `Stone-IT-Cloud/tofuops@<40-hex commit SHA>` is immutable and never changes under the consumer.
+
+A prerelease tag (`v0.2.0-rc.1`) moves no major tag. Two merges that finish CI concurrently can release out of order; the script only moves the major tag forward, so a release whose commit is behind the current major tag target leaves the major tag where the newer release put it.
 
 ## Artifacts
 

@@ -1,0 +1,302 @@
+name: tofuops
+description: >-
+  Audit an OpenTofu repository with the tofuops check catalogue, run a guarded plan and optionally
+  apply the saved plan. The caller configures AWS credentials through OIDC before this action runs;
+  the action accepts no AWS credential input and never handles secret values, because the tofuops
+  secret loader reads the configured store with the assumed role.
+
+author: Stone-IT-Cloud
+
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  env:
+    description: Environment name from tofuops.yaml, passed to check, run plan and run apply.
+    required: true
+  config:
+    description: Path to the tofuops.yaml configuration file.
+    required: false
+    default: tofuops.yaml
+  repo:
+    description: Path to the OpenTofu repository.
+    required: false
+    default: "."
+  tofu-version:
+    description: OpenTofu version to install; the default matches repo.min_tofu_version in the documentation.
+    required: false
+    default: "1.13.0"
+  mode:
+    description: >-
+      check runs only the audit; plan audits and saves a guarded plan; plan-apply audits, plans and
+      then applies the saved plan in the same job.
+    required: false
+    default: plan
+  apply-on-destroy:
+    description: >-
+      Set to "true" to let mode plan-apply apply a plan that destroys or replaces resources; the
+      action then passes --expect-destroy and the non-interactive approval for the environment.
+    required: false
+    default: "false"
+  extra-vars:
+    description: Newline-separated KEY=VALUE pairs forwarded to tofuops run plan as --extra-var flags.
+    required: false
+    default: ""
+
+outputs:
+  check-report:
+    description: Path of the JSON document printed by tofuops check --json.
+    value: ${{ steps.check.outputs.check-report }}
+  plan-file:
+    description: Path of the saved plan file produced by tofuops run plan.
+    value: ${{ steps.plan.outputs.plan-file }}
+  plan-sha256:
+    description: SHA-256 digest of the saved plan file reported by tofuops run plan.
+    value: ${{ steps.plan.outputs.plan-sha256 }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install tofuops
+      id: install-tofuops
+      shell: bash
+      env:
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        set -euo pipefail
+        repository="${ACTION_REPOSITORY:-Stone-IT-Cloud/tofuops}"
+        ref="${ACTION_REF:-}"
+        version=""
+        if [[ "${ref}" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+          version="${BASH_REMATCH[1]}"
+        else
+          tags=$(git ls-remote --tags "https://github.com/${repository}")
+          commit=$(printf '%s\n' "${tags}" | awk -v tag="refs/tags/${ref}" '
+            $2 == tag "^{}" { peeled = $1 }
+            $2 == tag { direct = $1 }
+            END { print (peeled != "" ? peeled : direct) }')
+          if [ -z "${commit}" ] && [[ "${ref}" =~ ^[0-9a-f]{40}$ ]]; then
+            commit="${ref}"
+          fi
+          if [ -z "${commit}" ]; then
+            echo "::error::cannot resolve the tofuops action ref '${ref}' to a commit" >&2
+            exit 1
+          fi
+          version=$(printf '%s\n' "${tags}" | awk -v commit="${commit}" '
+            {
+              if (substr($2, 1, 10) != "refs/tags/") next
+              tag = substr($2, 11)
+              if (substr(tag, length(tag) - 2) != "^{}") next
+              tag = substr(tag, 1, length(tag) - 3)
+              if (tag !~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) next
+              if ($1 != commit) next
+              split(substr(tag, 2), part, ".")
+              score = part[1] * 1000000 + part[2] * 1000 + part[3]
+              if (score > best) { best = score; bestTag = tag }
+            }
+            END { print bestTag }' | sed 's/^v//')
+          if [ -z "${version}" ]; then
+            echo "::error::no vX.Y.Z release tag points at the commit of the tofuops action ref '${ref}'" >&2
+            exit 1
+          fi
+        fi
+        case "${RUNNER_OS}" in
+          Linux) os=linux ;;
+          macOS) os=darwin ;;
+          Windows) os=windows ;;
+          *) echo "::error::unsupported runner OS '${RUNNER_OS}'" >&2; exit 1 ;;
+        esac
+        case "${RUNNER_ARCH}" in
+          X64) arch=amd64 ;;
+          ARM64) arch=arm64 ;;
+          *) echo "::error::unsupported runner architecture '${RUNNER_ARCH}'" >&2; exit 1 ;;
+        esac
+        extension=tar.gz
+        binary=tofuops
+        if [ "${os}" = windows ]; then
+          extension=zip
+          binary=tofuops.exe
+        fi
+        asset="tofuops_${version}_${os}_${arch}.${extension}"
+        base="https://github.com/${repository}/releases/download/v${version}"
+        work=$(mktemp -d)
+        trap 'rm -rf "${work}"' EXIT
+        curl -fsSL -o "${work}/${asset}" "${base}/${asset}"
+        curl -fsSL -o "${work}/SHA256SUMS" "${base}/SHA256SUMS"
+        expected=$(awk -v asset="${asset}" '$2 == asset { print $1 }' "${work}/SHA256SUMS")
+        if [ -z "${expected}" ]; then
+          echo "::error::SHA256SUMS of v${version} does not list ${asset}" >&2
+          exit 1
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          actual=$(sha256sum "${work}/${asset}" | awk '{ print $1 }')
+        else
+          actual=$(shasum -a 256 "${work}/${asset}" | awk '{ print $1 }')
+        fi
+        if [ "${actual}" != "${expected}" ]; then
+          echo "::error::checksum mismatch for ${asset}" >&2
+          exit 1
+        fi
+        mkdir -p "${work}/extract"
+        if [ "${extension}" = zip ]; then
+          unzip -q -o "${work}/${asset}" -d "${work}/extract"
+        else
+          tar -xzf "${work}/${asset}" -C "${work}/extract"
+        fi
+        install_dir="${RUNNER_TEMP}/tofuops-${version}"
+        mkdir -p "${install_dir}"
+        cp "${work}/extract/${binary}" "${install_dir}/${binary}"
+        chmod +x "${install_dir}/${binary}" 2>/dev/null || true
+        printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
+        "${install_dir}/${binary}" version
+
+    - name: Install OpenTofu
+      id: install-tofu
+      shell: bash
+      env:
+        TOFU_VERSION: ${{ inputs.tofu-version }}
+      run: |
+        set -euo pipefail
+        version="${TOFU_VERSION#v}"
+        if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::tofu-version '${TOFU_VERSION}' is not a semantic version" >&2
+          exit 1
+        fi
+        case "${RUNNER_OS}" in
+          Linux) os=linux ;;
+          macOS) os=darwin ;;
+          Windows) os=windows ;;
+          *) echo "::error::unsupported runner OS '${RUNNER_OS}'" >&2; exit 1 ;;
+        esac
+        case "${RUNNER_ARCH}" in
+          X64) arch=amd64 ;;
+          ARM64) arch=arm64 ;;
+          *) echo "::error::unsupported runner architecture '${RUNNER_ARCH}'" >&2; exit 1 ;;
+        esac
+        binary=tofu
+        if [ "${os}" = windows ]; then
+          binary=tofu.exe
+        fi
+        asset="tofu_${version}_${os}_${arch}.zip"
+        sums="tofu_${version}_SHA256SUMS"
+        base="https://github.com/opentofu/opentofu/releases/download/v${version}"
+        work=$(mktemp -d)
+        trap 'rm -rf "${work}"' EXIT
+        curl -fsSL -o "${work}/${asset}" "${base}/${asset}"
+        curl -fsSL -o "${work}/${sums}" "${base}/${sums}"
+        expected=$(awk -v asset="${asset}" '$2 == asset { print $1 }' "${work}/${sums}")
+        if [ -z "${expected}" ]; then
+          echo "::error::${sums} does not list ${asset}" >&2
+          exit 1
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          actual=$(sha256sum "${work}/${asset}" | awk '{ print $1 }')
+        else
+          actual=$(shasum -a 256 "${work}/${asset}" | awk '{ print $1 }')
+        fi
+        if [ "${actual}" != "${expected}" ]; then
+          echo "::error::checksum mismatch for ${asset}" >&2
+          exit 1
+        fi
+        mkdir -p "${work}/extract"
+        unzip -q -o "${work}/${asset}" -d "${work}/extract"
+        install_dir="${RUNNER_TEMP}/opentofu-${version}"
+        mkdir -p "${install_dir}"
+        cp "${work}/extract/${binary}" "${install_dir}/${binary}"
+        chmod +x "${install_dir}/${binary}" 2>/dev/null || true
+        printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
+        "${install_dir}/${binary}" version
+
+    - name: Run the check
+      id: check
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        ENV_NAME: ${{ inputs.env }}
+        REPO: ${{ inputs.repo }}
+      run: |
+        set -uo pipefail
+        report="${RUNNER_TEMP}/tofuops-check.json"
+        set +e
+        tofuops check --json --env "${ENV_NAME}" --config "${CONFIG}" --repo "${REPO}" > "${report}"
+        code=$?
+        set -e
+        printf 'check-report=%s\n' "${report}" >> "${GITHUB_OUTPUT}"
+        cat "${report}"
+        exit "${code}"
+
+    - name: Run the plan
+      id: plan
+      if: inputs.mode != 'check'
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        ENV_NAME: ${{ inputs.env }}
+        REPO: ${{ inputs.repo }}
+        MODE: ${{ inputs.mode }}
+        APPLY_ON_DESTROY: ${{ inputs.apply-on-destroy }}
+        EXTRA_VARS: ${{ inputs.extra-vars }}
+      run: |
+        set -uo pipefail
+        report="${RUNNER_TEMP}/tofuops-plan.json"
+        args=(run plan --json --env "${ENV_NAME}" --config "${CONFIG}" --repo "${REPO}")
+        while IFS= read -r line; do
+          line="${line%$'\r'}"
+          if [ -z "${line}" ]; then
+            continue
+          fi
+          args+=(--extra-var "${line}")
+        done <<< "${EXTRA_VARS}"
+        set +e
+        tofuops "${args[@]}" > "${report}"
+        code=$?
+        set -e
+        if [ "${code}" -ne 0 ] && [ "${code}" -ne 3 ]; then
+          cat "${report}" 2>/dev/null || true
+          exit "${code}"
+        fi
+        plan_file=$(jq -r ".plan_file // empty" "${report}")
+        plan_sha256=$(jq -r ".plan_sha256 // empty" "${report}")
+        if [ -z "${plan_file}" ] || [ -z "${plan_sha256}" ]; then
+          echo "::error::tofuops run plan did not report plan_file and plan_sha256" >&2
+          cat "${report}" 2>/dev/null || true
+          exit 4
+        fi
+        {
+          printf 'plan-file=%s\n' "${plan_file}"
+          printf 'plan-sha256=%s\n' "${plan_sha256}"
+        } >> "${GITHUB_OUTPUT}"
+        cat "${report}"
+        if [ "${code}" -eq 3 ]; then
+          if [ "${MODE}" = "plan-apply" ] && [ "${APPLY_ON_DESTROY}" = "true" ]; then
+            echo "destructive plan detected; continuing because mode is plan-apply and apply-on-destroy is true"
+            exit 0
+          fi
+          echo "::error::the plan destroys or replaces resources; this run does not apply it" >&2
+          exit 3
+        fi
+
+    - name: Apply the plan
+      id: apply
+      if: inputs.mode == 'plan-apply'
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        ENV_NAME: ${{ inputs.env }}
+        REPO: ${{ inputs.repo }}
+        PLAN_FILE: ${{ steps.plan.outputs.plan-file }}
+        APPLY_ON_DESTROY: ${{ inputs.apply-on-destroy }}
+      run: |
+        set -euo pipefail
+        if [ -z "${PLAN_FILE}" ]; then
+          echo "::error::no plan file is available to apply; the plan step must succeed first" >&2
+          exit 2
+        fi
+        args=(run apply --config "${CONFIG}" --env "${ENV_NAME}" --repo "${REPO}" --plan "${PLAN_FILE}")
+        if [ "${APPLY_ON_DESTROY}" = "true" ]; then
+          args+=(--expect-destroy --confirm "${ENV_NAME}")
+          export TOFUOPS_ALLOW_DESTROY=1
+        fi
+        tofuops "${args[@]}"
